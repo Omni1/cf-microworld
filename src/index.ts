@@ -1,15 +1,25 @@
 import { runTickBatch } from './engine';
-import type { EdgeRow, EnvState, NodeRow, PulseRow } from './engine';
+import type { EdgeRow, NodeRow, PulseRow } from './engine';
 import { ingestScheduledProbes } from './probes';
+import { maybeRunChronicler } from './chronicler';
+import type { EnvStateWithChron } from './chronicler';
 
 export interface Env {
   DB: D1Database;
+  AI?: Ai;
   MICRO_TICKS?: string;
   REPORT_INTERVAL_SEC?: string;
   ENABLE_PROBES?: string;
   ADMIN_TOKEN?: string;
   LLM_WEBHOOK?: string;
   REPORT_WEBHOOK?: string;
+  CHRONICLER_ENABLED?: string;
+  CHRONICLER_MODEL?: string;
+  CHRONICLER_INTERVAL_SEC?: string;
+  CHRONICLER_MIN_COOLDOWN_SEC?: string;
+  AI_DAILY_NEURON_LIMIT?: string;
+  CHRONICLER_MIN_RESERVE?: string;
+  CHRONICLER_EST_COST?: string;
 }
 
 function isAuthorized(req: Request, env: Env): boolean {
@@ -38,7 +48,7 @@ export default {
     const url = new URL(req.url);
 
     if (url.pathname === '/health') {
-      return json({ ok: true, service: 'cf-microworld' });
+      return json({ ok: true, service: 'cf-microworld', ai_bound: Boolean(env.AI) });
     }
 
     if (!isAuthorized(req, env)) {
@@ -48,16 +58,33 @@ export default {
     const nowSec = Math.floor(Date.now() / 1000);
 
     if (url.pathname === '/status' && req.method === 'GET') {
-      const [envRes, metricsRes, countRes] = await env.DB.batch([
+      const day = new Date(nowSec * 1000).toISOString().slice(0, 10);
+      const [envRes, metricsRes, countRes, quotaRes] = await env.DB.batch([
         env.DB.prepare('SELECT * FROM env_state WHERE id = 1'),
         env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 12'),
         env.DB.prepare('SELECT COUNT(*) AS nodes_count FROM nodes'),
+        env.DB.prepare('SELECT * FROM ai_quota WHERE day_utc = ?').bind(day),
       ]);
       return json({
         state: envRes.results[0] ?? null,
         nodes: countRes.results[0] ?? null,
+        ai_quota_today: quotaRes.results[0] ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 },
         recent_metrics: metricsRes.results,
       });
+    }
+
+    if (url.pathname === '/chronicles' && req.method === 'GET') {
+      const { results } = await env.DB.prepare(
+        'SELECT id, created_ts, tick_from, tick_to, mood, trigger_reason, model, neurons_est, body FROM chronicles ORDER BY id DESC LIMIT 10'
+      ).all();
+      return json({ chronicles: results });
+    }
+
+    if (url.pathname === '/chronicle' && req.method === 'POST') {
+      const envRow = (await env.DB.prepare('SELECT * FROM env_state WHERE id = 1').first()) as EnvStateWithChron | null;
+      if (!envRow) return json({ ok: false, reason: 'no_env_state' }, 404);
+      const res = await maybeRunChronicler(env, envRow, nowSec, true);
+      return json(res);
     }
 
     if (url.pathname === '/tick' && req.method === 'POST') {
@@ -88,12 +115,13 @@ async function runCycle(
     ),
   ]);
 
-  const state = (envRes.results[0] as EnvState | undefined) ?? {
+  const state = (envRes.results[0] as EnvStateWithChron | undefined) ?? {
     tick_seq: 0,
     rng_seed: 133742,
     diversity_ema: 1,
     last_run_ts: 0,
     last_rep_ts: 0,
+    last_chron_ts: 0,
   };
 
   if (!force && nowSec - state.last_run_ts < 120) {
@@ -227,6 +255,16 @@ async function runCycle(
     reported = true;
   }
 
+  // Optional Chronicler layer: strictly isolated so quota/AI failures never affect simulation
+  let chronicler: Record<string, unknown> = { skipped: true, reason: 'disabled' };
+  if (env.CHRONICLER_ENABLED === '1') {
+    try {
+      chronicler = await maybeRunChronicler(env, state, nowSec, false);
+    } catch (err) {
+      chronicler = { skipped: true, reason: 'exception', error: String(err).slice(0, 120) };
+    }
+  }
+
   return {
     ok: true,
     tick_seq: state.tick_seq,
@@ -237,6 +275,7 @@ async function runCycle(
     active_nodes: activeCount,
     diversity: Number(divAvg.toFixed(3)),
     reported,
+    chronicler,
   };
 }
 

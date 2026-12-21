@@ -11,7 +11,17 @@ database_name = "cf-microworld"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
+[ai]
+binding = "AI"
+
 [vars]
 MICRO_TICKS = "8"
 REPORT_INTERVAL_SEC = "3600"
 ENABLE_PROBES = "0"
+CHRONICLER_ENABLED = "1"
+CHRONICLER_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
+CHRONICLER_INTERVAL_SEC = "7200"
+CHRONICLER_MIN_COOLDOWN_SEC = "1800"
+AI_DAILY_NEURON_LIMIT = "10000"
+CHRONICLER_MIN_RESERVE = "2500"
+CHRONICLER_EST_COST = "450"
