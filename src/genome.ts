@@ -27,11 +27,9 @@ export function isValidGenome(g: string | undefined | null): boolean {
   return typeof g === 'string' && g.length === 16;
 }
 
-// 16 hex chars (8 bytes): slots 0..9 = op reaction map, 10=coop, 11=risk, 12=drerSens, 13=valShift, 14=flagBias, 15=hue
 export function defaultGenomeForArchetype(archetype: number, nodeId: number): string {
   const hue = nodeId & 0xF;
   const a = archetype & 3;
-  // Base op reactions for NOP,PING,OBS,VOTE,ASK,ACK,BYP,DRER,ERR,NOV
   let ops: number[];
   let coop: number;
   let risk: number;
@@ -40,19 +38,15 @@ export function defaultGenomeForArchetype(archetype: number, nodeId: number): st
   let flagBias: number;
 
   if (a === 0) {
-    // Scout: cooperative observer
     ops = [OP.PING, OP.ACK, OP.VOTE, OP.ACK, OP.OBS, OP.ACK, OP.ACK, OP.VOTE, OP.ASK, OP.VOTE];
     coop = 11; risk = 6; drerSens = 11; valShift = 9; flagBias = 2;
   } else if (a === 1) {
-    // Filter: cautious gatekeeper
     ops = [OP.NOP, OP.ACK, OP.ACK, OP.VOTE, OP.PING, OP.ACK, OP.ERR, OP.ACK, OP.ASK, OP.OBS];
     coop = 8; risk = 3; drerSens = 5; valShift = 6; flagBias = 4;
   } else if (a === 2) {
-    // Conservative: stoic loyalist
     ops = [OP.NOP, OP.ACK, OP.OBS, OP.ACK, OP.PING, OP.ACK, OP.ERR, OP.ACK, OP.ERR, OP.OBS];
     coop = 13; risk = 2; drerSens = 3; valShift = 7; flagBias = 0;
   } else {
-    // Mutator: bold rebel / amplifier
     ops = [OP.ASK, OP.OBS, OP.VOTE, OP.VOTE, OP.BYP, OP.OBS, OP.BYP, OP.NOV, OP.BYP, OP.NOV];
     coop = 5; risk = 13; drerSens = 10; valShift = 12; flagBias = 3;
   }
@@ -87,7 +81,6 @@ export function crossoverGenome(a: string, b: string, rand: () => number): strin
 
 export function mutateGenome(genome: string, rand: () => number, rate = 0.14): string {
   let out = isValidGenome(genome) ? genome : defaultGenomeForArchetype(0, 0);
-  // Always mutate at least 1 locus so generations diverge
   const forced = Math.floor(rand() * 16);
   const forcedVal = forced < 10
     ? Math.floor(rand() * 10)

@@ -29,7 +29,6 @@ export interface Pkt3 {
 export const clamp = (x: number, lo: number, hi: number): number =>
   x < lo ? lo : x > hi ? hi : x;
 
-// 24-bit packet layout: [op:4][flags:4][ch:4][srcTag:4][val:8]
 export const pack3 = (
   op: number,
   flags: number,

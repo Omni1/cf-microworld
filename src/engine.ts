@@ -199,7 +199,6 @@ const EgoMaskModule = {
       urgent ||
       ((node.op_mask & (1 << p.op)) !== 0 && (node.ch_mask & (1 << p.ch)) !== 0);
 
-    // Kin recognition: matching hue lowers skepticism for cooperative genes
     const kinBonus = sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.7);
     const monotonyDrop =
       Math.floor(node.monotony / 7) + Math.floor(node.silent_ticks / 4);
@@ -214,7 +213,6 @@ const EgoMaskModule = {
       return { accept: false, outPkt: 0, sameClan };
     }
 
-    // Genome-driven reaction mapping instead of hardcoded rules
     const mappedOp = gene.ops[p.op % 10] ?? OP.ACK;
     let outFlags = (p.flags & (FL.OK | FL.NOVEL)) | (isNovel ? FL.NOVEL : 0);
     if ((gene.flagBias & 1) !== 0 && mappedOp === OP.ERR) outFlags |= FL.URGENT;
@@ -491,7 +489,6 @@ export function runTickBatch(
       }
     }
 
-    // Track lineage counts for anti-monoculture speciation guard
     const lineageCounts = new Map<number, number>();
     for (const n of nodes) {
       lineageCounts.set(n.lineage_id, (lineageCounts.get(n.lineage_id) ?? 0) + 1);
@@ -501,7 +498,7 @@ export function runTickBatch(
     for (const node of nodes) {
       const gene = geneById.get(node.id) ?? decodeGenome(node.genome);
       node.age_ticks += 1;
-      node.fitness *= 0.996; // gentle decay so elders must stay useful
+      node.fitness *= 0.996;
 
       const maxDormant = 14 + (node.id % 6);
       const maxAge = 960 + ((node.id * 37) % 320);
@@ -524,7 +521,6 @@ export function runTickBatch(
         let childLineage = parentA.lineage_id;
         let mutRate = 0.14;
         if (dominantShare >= 0.45) {
-          // Anti-monoculture speciation
           childLineage = ((env.tick_seq * 131 + node.id * 17) % 899999) + 100000;
           mutRate = 0.35;
           metrics.speciations += 1;
@@ -554,7 +550,6 @@ export function runTickBatch(
         node.drer_bias = 0;
 
         geneById.set(node.id, decodeGenome(node.genome));
-        // Newborn resets stale edge trust so graph keeps co-evolving
         for (const e of outBySrc.get(node.id) ?? []) {
           e.trust = Math.max(18, Math.floor(e.trust * 0.6));
           e.cooldown = 0;
@@ -646,7 +641,6 @@ export function runTickBatch(
         }
       }
 
-      // Calibrated bypass trigger: only when packet blocked by contract OR genuinely bored
       const blockedContract = outPkt !== 0 && !delivered;
       const boredTrigger =
         node.monotony >= node.bypass_thresh &&
@@ -778,7 +772,6 @@ export function runTickBatch(
     }
   }
 
-  // Aggregate evolutionary clan snapshot
   const byLin = new Map<number, { count: number; maxGen: number; fitSum: number; sample: string }>();
   let fitTotal = 0;
   let maxGen = 1;
