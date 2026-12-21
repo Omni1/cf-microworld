@@ -8,7 +8,7 @@ crons = ["*/5 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "cf-microworld"
-database_id = "686bb5d1-8d99-4560-b4bf-61d7f10bb597"
+database_id = ""
 migrations_dir = "migrations"
 
 [ai]
