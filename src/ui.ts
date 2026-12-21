@@ -4,7 +4,7 @@ export function renderDashboard(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>cf-microworld</title>
+  <title>cf-microworld v2</title>
   <style>
     :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
     *{box-sizing:border-box}
@@ -30,6 +30,7 @@ export function renderDashboard(): string {
     th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
     th:first-child,td:first-child{text-align:left}
     th{color:var(--mut);font-weight:600}
+    code{font:11px ui-monospace,monospace;color:#93c5fd}
     .chron{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
     .chron:first-child{border-top:0;padding-top:0;margin-top:0}
     .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin-bottom:6px}
@@ -42,8 +43,8 @@ export function renderDashboard(): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>cf-microworld</h1>
-  <div class="sub">Панель управления облачным роем (D1 + Cron + Workers AI Летописец)</div>
+  <h1>cf-microworld v2</h1>
+  <div class="sub">Эволюционный облачный рой: 16-ниббловый геном, кланы, поколения, D1 + Cron + Летописец</div>
 
   <div class="card">
     <div class="row">
@@ -60,14 +61,26 @@ export function renderDashboard(): string {
       <button class="pri" id="btnTick">Запустить такт</button>
       <button id="btnChron">Написать главу</button>
       <button id="btnReport">Собрать отчёт</button>
+      <button id="btnTg">Подключить TG-бота</button>
     </div>
 
     <div class="grid">
       <div class="stat"><div class="k">Всего тактов</div><div class="v" id="sTick">—</div></div>
       <div class="stat"><div class="k">Узлы (акт / спят)</div><div class="v" id="sNodes">—</div></div>
+      <div class="stat"><div class="k">Поколение / Кланы</div><div class="v" id="sGen">—</div></div>
       <div class="stat"><div class="k">Энергия / Скука</div><div class="v" id="sEn">—</div></div>
       <div class="stat"><div class="k">Разнообразие</div><div class="v" id="sDiv">—</div></div>
       <div class="stat"><div class="k">Нейроны AI сегодня</div><div class="v" id="sAi">—</div><div class="bar"><div id="aiBar"></div></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Топ-династии (кланы и геном)</h2>
+      <div style="overflow:auto">
+        <table>
+          <thead><tr><th>Клан</th><th>Узлов</th><th>Max Gen</th><th>Avg Fit</th><th>Геном</th><th>Черты</th></tr></thead>
+          <tbody id="clansTbl"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="card">
@@ -79,7 +92,7 @@ export function renderDashboard(): string {
       <h2>Последние бакеты метрик (5 мин)</h2>
       <div style="overflow:auto">
         <table>
-          <thead><tr><th>Время</th><th>Акт/Спят</th><th>Энергия</th><th>Скука</th><th>Диверс.</th><th>OK/ERR</th><th>Bypass</th><th>DRER</th></tr></thead>
+          <thead><tr><th>Время</th><th>Акт/Спят</th><th>Энерг.</th><th>Скука</th><th>Див.</th><th>Bypass</th><th>DRER</th><th>Рожд./Ген</th></tr></thead>
           <tbody id="tbl"></tbody>
         </table>
       </div>
@@ -119,26 +132,44 @@ export function renderDashboard(): string {
   }
 
   function setBusy(flag) {
-    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport'].forEach((id) => {
+    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg'].forEach((id) => {
       $(id).disabled = flag;
     });
   }
 
   function renderStatus(d) {
     const st = d.state || {};
+    const nd = d.nodes || {};
+    const clans = d.clans || [];
     const m = (d.recent_metrics || [])[0] || {};
     const q = d.ai_quota_today || { neurons_used: 0, exhausted: 0 };
     $('sTick').textContent = st.tick_seq ?? 0;
     $('sNodes').textContent = (m.active_nodes ?? '—') + ' / ' + (m.dormant_nodes ?? '—');
+    $('sGen').textContent = 'g' + (nd.max_gen ?? 1) + ' / ' + clans.length + '+';
     $('sEn').textContent = (m.avg_energy != null ? Number(m.avg_energy).toFixed(1) : '—') + ' / ' + (m.avg_monotony != null ? Number(m.avg_monotony).toFixed(0) : '—');
     $('sDiv').textContent = st.diversity_ema != null ? Number(st.diversity_ema).toFixed(2) : '—';
     const used = Number(q.neurons_used || 0);
     $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
     $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
 
+    const ct = $('clansTbl');
+    ct.textContent = '';
+    clans.forEach((c) => {
+      const tr = document.createElement('tr');
+      const tdId = document.createElement('td'); tdId.textContent = '#' + c.lineage_id; tr.appendChild(tdId);
+      const tdM = document.createElement('td'); tdM.textContent = String(c.members); tr.appendChild(tdM);
+      const tdG = document.createElement('td'); tdG.textContent = 'g' + c.max_gen; tr.appendChild(tdG);
+      const tdF = document.createElement('td'); tdF.textContent = String(c.avg_fit ?? 0); tr.appendChild(tdF);
+      const tdGn = document.createElement('td'); const code = document.createElement('code'); code.textContent = c.genome || '—'; tdGn.appendChild(code); tr.appendChild(tdGn);
+      const tdTr = document.createElement('td'); tdTr.textContent = c.traits || '—'; tdTr.style.textAlign = 'left'; tr.appendChild(tdTr);
+      ct.appendChild(tr);
+    });
+
     const tbody = $('tbl');
     tbody.textContent = '';
     (d.recent_metrics || []).forEach((r) => {
+      let evo = {};
+      try { evo = (JSON.parse(r.ch_hist_json || '{}') || {}).evo || {}; } catch {}
       const tr = document.createElement('tr');
       const cells = [
         fmtTime(r.bucket_ts),
@@ -146,9 +177,9 @@ export function renderDashboard(): string {
         Number(r.avg_energy).toFixed(1),
         Number(r.avg_monotony).toFixed(0),
         Number(r.diversity).toFixed(2),
-        r.pkt_ok + '/' + r.pkt_err,
         r.bypass_ok + '/' + r.bypass_try,
-        String(r.drer_emitted)
+        String(r.drer_emitted),
+        (evo.rebirths ?? 0) + '/g' + (evo.max_gen ?? 1)
       ];
       cells.forEach((txt) => {
         const td = document.createElement('td');
@@ -177,7 +208,7 @@ export function renderDashboard(): string {
       b.textContent = c.mood;
       meta.appendChild(b);
       const info = document.createElement('span');
-      info.textContent = fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
+      info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
       meta.appendChild(info);
       const body = document.createElement('div');
       body.className = 'body';
@@ -236,6 +267,7 @@ export function renderDashboard(): string {
   $('btnTick').onclick = () => runAction('Запуск такта', '/tick', 'POST');
   $('btnChron').onclick = () => runAction('Генерация главы', '/chronicle', 'POST');
   $('btnReport').onclick = () => runAction('Сбор отчёта', '/report', 'POST');
+  $('btnTg').onclick = () => runAction('Подключение TG-бота', '/tg/setup', 'POST');
 
   if (token) {
     $('tok').value = token;
