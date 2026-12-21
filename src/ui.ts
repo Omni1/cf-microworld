@@ -14,10 +14,12 @@ export function renderDashboard(): string {
     .sub{color:var(--mut);font-size:13px;margin-bottom:16px}
     .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
     .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-    input{flex:1;min-width:200px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
+    input{flex:1;min-width:160px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
+    input.sm{flex:0 0 82px;min-width:72px}
     button{background:#222836;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}
     button:hover{border-color:var(--acc)}
     button.pri{background:var(--acc);color:#06101f;border-color:var(--acc);font-weight:600}
+    button.sm{padding:4px 9px;font-size:12px}
     button:disabled{opacity:.5;cursor:wait}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:14px}
     .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -44,7 +46,7 @@ export function renderDashboard(): string {
 <body>
 <div class="wrap">
   <h1>cf-microworld v2</h1>
-  <div class="sub">Эволюционный облачный рой: 16-ниббловый геном, кланы, поколения, D1 + Cron + Летописец</div>
+  <div class="sub">Эволюционный облачный рой: геном, кланы, поколения, внешние пробы, Летописец</div>
 
   <div class="card">
     <div class="row">
@@ -79,6 +81,23 @@ export function renderDashboard(): string {
         <table>
           <thead><tr><th>Клан</th><th>Узлов</th><th>Max Gen</th><th>Avg Fit</th><th>Геном</th><th>Черты</th></tr></thead>
           <tbody id="clansTbl"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Внешние пробы (Сборщик полезностей)</h2>
+      <div class="row" style="margin-bottom:10px">
+        <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch 0..15">
+        <input id="pScout" class="sm" type="number" min="0" max="63" placeholder="узел">
+        <input id="pUrl" type="url" placeholder="https://example.com/health">
+        <button id="btnProbeAdd">Сохранить</button>
+        <button id="btnProbeSeed">Демо-цели</button>
+      </div>
+      <div style="overflow:auto">
+        <table>
+          <thead><tr><th>ch</th><th>URL</th><th>Узел</th><th>Статус</th><th>мс</th><th>Проверка</th><th></th></tr></thead>
+          <tbody id="probesTbl"></tbody>
         </table>
       </div>
     </div>
@@ -121,19 +140,57 @@ export function renderDashboard(): string {
     return new Date(sec * 1000).toLocaleString('ru-RU', { hour12: false });
   }
 
-  async function api(path, method) {
-    const r = await fetch(path, {
-      method: method || 'GET',
-      headers: { Authorization: 'Bearer ' + token }
-    });
+  async function api(path, method, body) {
+    const headers = { Authorization: 'Bearer ' + token };
+    const opts = { method: method || 'GET', headers };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const r = await fetch(path, opts);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (data.error || 'ошибка'));
     return data;
   }
 
   function setBusy(flag) {
-    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg'].forEach((id) => {
+    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed'].forEach((id) => {
       $(id).disabled = flag;
+    });
+  }
+
+  function renderProbes(list) {
+    const pt = $('probesTbl');
+    pt.textContent = '';
+    if (!list.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.textContent = 'Цели не заданы — нажми «Демо-цели» или добавь свой URL.';
+      td.style.color = '#8b95a7';
+      tr.appendChild(td);
+      pt.appendChild(tr);
+      return;
+    }
+    list.forEach((p) => {
+      const tr = document.createElement('tr');
+      const cCh = document.createElement('td'); cCh.textContent = String(p.ch); tr.appendChild(cCh);
+      const cUrl = document.createElement('td'); cUrl.textContent = p.url; cUrl.style.textAlign = 'left'; tr.appendChild(cUrl);
+      const cSc = document.createElement('td'); cSc.textContent = '#' + p.scout_node; tr.appendChild(cSc);
+      const cSt = document.createElement('td');
+      cSt.textContent = p.checked_ts ? String(p.last_status || 'ERR') : '—';
+      if (p.checked_ts) cSt.className = p.last_status >= 200 && p.last_status < 300 ? 'ok' : 'err';
+      tr.appendChild(cSt);
+      const cMs = document.createElement('td'); cMs.textContent = p.checked_ts ? String(p.last_ms) : '—'; tr.appendChild(cMs);
+      const cTm = document.createElement('td'); cTm.textContent = fmtTime(p.checked_ts); tr.appendChild(cTm);
+      const cDel = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.textContent = '×';
+      btn.className = 'sm';
+      btn.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
+      cDel.appendChild(btn);
+      tr.appendChild(cDel);
+      pt.appendChild(tr);
     });
   }
 
@@ -164,6 +221,8 @@ export function renderDashboard(): string {
       const tdTr = document.createElement('td'); tdTr.textContent = c.traits || '—'; tdTr.style.textAlign = 'left'; tr.appendChild(tdTr);
       ct.appendChild(tr);
     });
+
+    renderProbes(d.probes || []);
 
     const tbody = $('tbl');
     tbody.textContent = '';
@@ -228,11 +287,11 @@ export function renderDashboard(): string {
     setMsg('Подключено.', 'ok');
   }
 
-  async function runAction(label, path, method) {
+  async function runAction(label, path, method, body) {
     setBusy(true);
     $('out').textContent = label + '...';
     try {
-      const res = await api(path, method);
+      const res = await api(path, method, body);
       $('out').textContent = res.text ? res.text + String.fromCharCode(10, 10) + JSON.stringify(res, null, 2) : JSON.stringify(res, null, 2);
       await refreshAll();
     } catch (e) {
@@ -268,6 +327,13 @@ export function renderDashboard(): string {
   $('btnChron').onclick = () => runAction('Генерация главы', '/chronicle', 'POST');
   $('btnReport').onclick = () => runAction('Сбор отчёта', '/report', 'POST');
   $('btnTg').onclick = () => runAction('Подключение TG-бота', '/tg/setup', 'POST');
+  $('btnProbeSeed').onclick = () => runAction('Загрузка демо-целей', '/probes/seed', 'POST');
+  $('btnProbeAdd').onclick = () => {
+    const ch = Number($('pCh').value);
+    const scout = Number($('pScout').value || ((ch * 4) % 64));
+    const url = $('pUrl').value.trim();
+    runAction('Сохранение пробы ch=' + ch, '/probes', 'POST', { ch, scout_node: scout, url });
+  };
 
   if (token) {
     $('tok').value = token;

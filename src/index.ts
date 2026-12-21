@@ -1,6 +1,12 @@
 import { runTickBatch } from './engine';
 import type { EdgeRow, NodeRow, PulseRow } from './engine';
-import { ingestScheduledProbes } from './probes';
+import {
+  deleteProbe,
+  ingestScheduledProbes,
+  listProbes,
+  seedStarterProbes,
+  upsertProbe,
+} from './probes';
 import { maybeRunChronicler } from './chronicler';
 import type { EnvStateWithChron } from './chronicler';
 import { renderDashboard } from './ui';
@@ -88,7 +94,7 @@ export default {
       return json({
         ok: true,
         service: 'cf-microworld',
-        version: '2.0-evo',
+        version: '2.1-probes',
         ai_bound: Boolean(env.AI),
         tg_configured: Boolean(env.TG_BOT_TOKEN),
       });
@@ -109,15 +115,60 @@ export default {
       return json(res, res.ok ? 200 : 400);
     }
 
+    if (url.pathname === '/probes' && req.method === 'GET') {
+      const probes = await listProbes(env.DB);
+      return json({ ok: true, probes });
+    }
+
+    if (url.pathname === '/probes/seed' && req.method === 'POST') {
+      const count = await seedStarterProbes(env.DB);
+      const probes = await listProbes(env.DB);
+      return json({ ok: true, seeded: count, probes });
+    }
+
+    if (url.pathname === '/probes' && req.method === 'POST') {
+      const body = (await req.json().catch(() => null)) as {
+        ch?: unknown;
+        scout_node?: unknown;
+        url?: unknown;
+      } | null;
+      const ch = Number(body?.ch);
+      const scout = Number(body?.scout_node ?? ((ch * 4) % 64));
+      const targetUrl = String(body?.url ?? '').trim();
+      if (!Number.isInteger(ch) || ch < 0 || ch > 15) {
+        return json({ error: 'ch must be integer 0..15' }, 400);
+      }
+      if (!Number.isInteger(scout) || scout < 0 || scout > 127) {
+        return json({ error: 'scout_node must be integer 0..127' }, 400);
+      }
+      if (!targetUrl.startsWith('https://') && !targetUrl.startsWith('http://')) {
+        return json({ error: 'url must start with http:// or https://' }, 400);
+      }
+      await upsertProbe(env.DB, ch, scout, targetUrl);
+      const probes = await listProbes(env.DB);
+      return json({ ok: true, ch, scout_node: scout, url: targetUrl, probes });
+    }
+
+    if (url.pathname === '/probes' && req.method === 'DELETE') {
+      const ch = Number(url.searchParams.get('ch'));
+      if (!Number.isInteger(ch) || ch < 0 || ch > 15) {
+        return json({ error: 'ch query param must be 0..15' }, 400);
+      }
+      await deleteProbe(env.DB, ch);
+      const probes = await listProbes(env.DB);
+      return json({ ok: true, deleted_ch: ch, probes });
+    }
+
     if (url.pathname === '/status' && req.method === 'GET') {
       await ensureEvolutionColumns(env.DB);
       const day = new Date(nowSec * 1000).toISOString().slice(0, 10);
-      const [envRes, metricsRes, countRes, quotaRes, clansRes] = await env.DB.batch([
+      const [envRes, metricsRes, countRes, quotaRes, clansRes, probesRes] = await env.DB.batch([
         env.DB.prepare('SELECT * FROM env_state WHERE id = 1'),
         env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 12'),
         env.DB.prepare('SELECT COUNT(*) AS nodes_count, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit FROM nodes'),
         env.DB.prepare('SELECT * FROM ai_quota WHERE day_utc = ?').bind(day),
         env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 8'),
+        env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms, checked_ts FROM probe_targets ORDER BY ch ASC'),
       ]);
       const clans = (clansRes.results as Array<Record<string, unknown>>).map((c) => ({
         lineage_id: c.lineage_id,
@@ -131,6 +182,7 @@ export default {
         state: envRes.results[0] ?? null,
         nodes: countRes.results[0] ?? null,
         clans,
+        probes: probesRes.results ?? [],
         ai_quota_today: quotaRes.results[0] ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 },
         recent_metrics: metricsRes.results,
       });
@@ -201,8 +253,9 @@ async function runCycle(
     return { skipped: true, reason: 'no_nodes_seeded' };
   }
 
+  // Runs automatically whenever probe_targets is non-empty (set ENABLE_PROBES="off" to pause)
   let probed = 0;
-  if (env.ENABLE_PROBES === '1') {
+  if (env.ENABLE_PROBES !== 'off') {
     probed = await ingestScheduledProbes(env.DB, nodes, nowSec);
   }
 

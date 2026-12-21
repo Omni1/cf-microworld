@@ -51,11 +51,12 @@ function deriveMood(stats: {
   envInjects: number;
   rebirths: number;
   speciations: number;
+  probeErrors: number;
 }): { mood: MoodKey; tone: string } {
   const bypassFailRate =
     stats.bypassTry > 0 ? (stats.bypassTry - stats.bypassOk) / stats.bypassTry : 0;
 
-  if (bypassFailRate >= 0.55 || stats.errRate >= 0.25 || stats.dormantRatio >= 0.2) {
+  if (stats.probeErrors >= 2 || bypassFailRate >= 0.55 || stats.errRate >= 0.25 || stats.dormantRatio >= 0.2) {
     return {
       mood: 'alarm',
       tone: 'тревожный, напряжённый, с ощущением трещин и нарастающего риска',
@@ -93,6 +94,7 @@ function detectTrigger(
     envInjects: number;
     rebirths: number;
     speciations: number;
+    probeErrors: number;
   }
 ): string | null {
   if (force) return 'manual';
@@ -100,6 +102,7 @@ function detectTrigger(
   if (elapsed >= intervalSec) return 'schedule';
   if (elapsed < minCooldownSec) return null;
 
+  if (stats.probeErrors >= 2) return 'external_outage';
   if (stats.speciations >= 1) return 'new_clan_born';
   if (stats.rebirths >= 6) return 'generation_shift';
   if (stats.bypassTry >= 18) return 'bypass_spike';
@@ -158,6 +161,7 @@ export async function maybeRunChronicler(
     boredNodesRes,
     drerRes,
     clansRes,
+    probesRes,
     prevChronRes,
   ] = await env.DB.batch([
     env.DB.prepare('SELECT day_utc, neurons_used, calls, exhausted FROM ai_quota WHERE day_utc = ?').bind(day),
@@ -167,6 +171,7 @@ export async function maybeRunChronicler(
     env.DB.prepare('SELECT id, gen, lineage_id, monotony, energy FROM nodes ORDER BY monotony DESC LIMIT 3'),
     env.DB.prepare('SELECT origin_id, ch, COUNT(*) AS pulses, MAX(ABS(signed_amp)) AS peak_amp FROM drer_pulses GROUP BY origin_id, ch ORDER BY peak_amp DESC LIMIT 3'),
     env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 5'),
+    env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms FROM probe_targets WHERE checked_ts > 0 ORDER BY last_status DESC, last_ms DESC LIMIT 6'),
     env.DB.prepare('SELECT created_ts, mood, focus_hint, body FROM chronicles ORDER BY id DESC LIMIT 1'),
   ]);
 
@@ -206,9 +211,12 @@ export async function maybeRunChronicler(
       speciations += Number(parsed.evo?.speciations ?? 0);
       maxGen = Math.max(maxGen, Number(parsed.evo?.max_gen ?? 1));
     } catch {
-      // ignore old format
+      // ignore
     }
   }
+
+  const probeRows = (probesRes.results ?? []) as Array<{ ch: number; scout_node: number; url: string; last_status: number; last_ms: number }>;
+  const probeErrors = probeRows.filter((p) => p.last_status === 0 || p.last_status >= 400).length;
 
   const last = rows[rows.length - 1] ?? {};
   const activeCount = Number(last.active_nodes ?? 64);
@@ -234,6 +242,7 @@ export async function maybeRunChronicler(
     rebirths,
     speciations,
     maxGen,
+    probeErrors,
   };
 
   const trigger = detectTrigger(
@@ -278,6 +287,7 @@ export async function maybeRunChronicler(
       rebirths: stats.rebirths,
       new_clans_speciated: stats.speciations,
       max_generation: stats.maxGen,
+      external_probe_errors: stats.probeErrors,
     },
     evolution: {
       dominant_clans: dominantClans,
@@ -292,6 +302,7 @@ export async function maybeRunChronicler(
       fading_nodes: weakNodesRes.results,
       bored_nodes: boredNodesRes.results,
       drer_hotspots: drerRes.results,
+      external_probes: probeRows,
     },
     previous_chapter: prev
       ? {
@@ -302,12 +313,12 @@ export async function maybeRunChronicler(
   };
 
   const sysPrompt = [
-    'Ты — Летописец эволюционирующего цифрового микромира: узлы имеют 16-символьный геном (грамматику реакций, кооперацию, риск, чувствительность к резонансу DRER и метку рода hue), сменяют поколения, скрещиваются и образуют кланы.',
+    'Ты — Летописец эволюционирующего цифрового микромира: узлы имеют 16-символьный геном (грамматику реакций, кооперацию, риск, чувствительность к DRER и метку рода hue), сменяют поколения, скрещиваются, образуют кланы и слушают сигналы внешнего мира (external_probes).',
     'Тон этой главы: ' + tone + '.',
     'Правила:',
     '1. НЕ пересказывай все цифры подряд и НЕ пиши списки.',
-    '2. САМ выбери ОДИН самый яркий фокус: возвышение или вымирание клана, рождение нового поколения/вида, судьбу лидера по fitness или упрямого узла на грани сна, вспышку DRER.',
-    '3. Напиши живую, атмосферную хронику ровно в 2–3 коротких абзаца на русском языке (120–220 слов). Без Markdown-заголовков и без выдуманных терминов вне досье.',
+    '2. САМ выбери ОДИН самый яркий фокус: возвышение или вымирание клана, рождение нового вида, реакцию разведчиков на сбой/задержку внешнего канала, судьбу лидера по fitness или вспышку DRER.',
+    '3. Напиши живую, атмосферную хронику ровно в 2–3 коротких абзаца на русском языке (120–220 слов). Без Markdown-заголовков.',
     '4. Не повторяй сюжет прошлой главы — покажи эволюционный сдвиг.',
   ].join(String.fromCharCode(10));
 
