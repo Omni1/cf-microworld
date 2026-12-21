@@ -3,6 +3,7 @@ import type { EdgeRow, NodeRow, PulseRow } from './engine';
 import { ingestScheduledProbes } from './probes';
 import { maybeRunChronicler } from './chronicler';
 import type { EnvStateWithChron } from './chronicler';
+import { renderDashboard } from './ui';
 
 export interface Env {
   DB: D1Database;
@@ -46,6 +47,12 @@ export default {
 
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+
+    if (url.pathname === '/' && req.method === 'GET') {
+      return new Response(renderDashboard(), {
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+    }
 
     if (url.pathname === '/health') {
       return json({ ok: true, service: 'cf-microworld', ai_bound: Boolean(env.AI) });
@@ -255,7 +262,6 @@ async function runCycle(
     reported = true;
   }
 
-  // Optional Chronicler layer: strictly isolated so quota/AI failures never affect simulation
   let chronicler: Record<string, unknown> = { skipped: true, reason: 'disabled' };
   if (env.CHRONICLER_ENABLED === '1') {
     try {
