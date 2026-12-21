@@ -42,7 +42,7 @@ const EVO_COLUMNS: Array<[string, string]> = [
   ['age_ticks', 'INTEGER NOT NULL DEFAULT 0'],
   ['dormant_streak', 'INTEGER NOT NULL DEFAULT 0'],
   ['fitness', 'REAL NOT NULL DEFAULT 0'],
-  ['genome', 'TEXT NOT NULL DEFAULT ""'],
+  ['genome', "TEXT NOT NULL DEFAULT ''"],
 ];
 
 async function ensureEvolutionColumns(db: D1Database): Promise<void> {
@@ -253,7 +253,6 @@ async function runCycle(
     return { skipped: true, reason: 'no_nodes_seeded' };
   }
 
-  // Runs automatically whenever probe_targets is non-empty (set ENABLE_PROBES="off" to pause)
   let probed = 0;
   if (env.ENABLE_PROBES !== 'off') {
     probed = await ingestScheduledProbes(env.DB, nodes, nowSec);
