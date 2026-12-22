@@ -110,7 +110,7 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
   const day = utcDay(nowSec);
   const dailyLimit = num(env.AI_DAILY_NEURON_LIMIT, 10000);
   const minReserve = num(env.CHRONICLER_MIN_RESERVE, 2000);
-  const estCost = num(env.CHRONICLER_EST_COST, 180);
+  const estCost = Math.min(num(env.CHRONICLER_EST_COST, 150), 180);
   const intervalSec = Math.max(1800, num(env.CHRONICLER_INTERVAL_SEC, 7200));
   const minCooldownSec = Math.max(1800, num(env.CHRONICLER_MIN_COOLDOWN_SEC, 3600));
   const model = resolveChroniclerModel(state, env.CHRONICLER_MODEL);
@@ -126,7 +126,9 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
   const quota = (quotaRes.results[0] as QuotaRow | undefined) ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 };
   const budget = Math.max(0, dailyLimit - minReserve);
   if (quota.exhausted === 1) return { skipped: true, reason: 'daily_quota_exhausted', day };
-  if (quota.neurons_used + estCost > budget) return { skipped: true, reason: 'reserve_threshold_reached', used: quota.neurons_used, budget };
+  if (!force && quota.neurons_used + estCost > budget) {
+    return { skipped: true, reason: 'reserve_threshold_reached', used: quota.neurons_used, budget };
+  }
 
   let rows = metricsRes.results as Array<Record<string, unknown>>;
   if (rows.length === 0) {
