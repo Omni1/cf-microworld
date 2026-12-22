@@ -1,4 +1,4 @@
-import { biomeOf } from './engine';
+import { BIOMES, biomeOf, computeBiomeFertility } from './engine';
 import type { EnvState } from './engine';
 import { sendNotify } from './notify';
 import { broadcastChapterToTg } from './tg-bot';
@@ -34,11 +34,11 @@ interface QuotaRow {
 
 const LENSES = [
   'соперничество двух кланов и их разные стратегии выживания',
-  'контраст между Оазисом, Фронтиром, Архивом и Штормом',
+  'контраст между Оазисом, Фронтиром, Архивом и Штормом (кто теснит соседей, а где свободно)',
   'судьба одного старого узла или лидера по выносливости',
-  'влияние внешнего сигнала (статусов Fortnite/Discord/Twitch/Cloudflare) на разведчиков',
+  'влияние внешнего сигнала (Fortnite, Discord, Twitch, Cloudflare) на разведчиков',
   'рождение нового мутировавшего поколения или неожиданного вида',
-  'тихие внутренние сдвиги доверия, усталости и скуки в сети',
+  'тихие внутренние сдвиги доверия, усталости и памяти о недавних ошибках',
 ];
 
 function utcDay(nowSec: number): string {
@@ -110,7 +110,6 @@ function detectTrigger(
   if (elapsed >= intervalSec) return 'schedule';
   if (elapsed < Math.min(1800, minCooldownSec)) return null;
 
-  // Immediate alerts allowed after shorter cooldown
   if (stats.probeErrors >= 1) return 'external_outage';
   if (stats.speciations >= 1) return 'new_clan_born';
   if (elapsed < minCooldownSec) return null;
@@ -166,6 +165,7 @@ export async function maybeRunChronicler(
   const [
     quotaRes,
     metricsRes,
+    allNodesRes,
     weakNodesRes,
     topNodesRes,
     clansRes,
@@ -174,7 +174,8 @@ export async function maybeRunChronicler(
   ] = await env.DB.batch([
     env.DB.prepare('SELECT day_utc, neurons_used, calls, exhausted FROM ai_quota WHERE day_utc = ?').bind(day),
     env.DB.prepare('SELECT * FROM agg_metrics WHERE bucket_ts >= ? ORDER BY bucket_ts ASC').bind(sinceTs),
-    env.DB.prepare('SELECT id, gen, lineage_id, state, energy, monotony, fitness FROM nodes WHERE state = 0 OR energy <= 30 ORDER BY state ASC, energy ASC LIMIT 4'),
+    env.DB.prepare('SELECT id, state, energy FROM nodes LIMIT 128'),
+    env.DB.prepare('SELECT id, gen, lineage_id, state, energy, monotony, fitness FROM nodes WHERE state = 0 OR energy <= 35 ORDER BY state ASC, energy ASC LIMIT 4'),
     env.DB.prepare('SELECT id, gen, lineage_id, complexity, fitness, genome FROM nodes ORDER BY fitness DESC, complexity DESC LIMIT 4'),
     env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 5'),
     env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms FROM probe_targets WHERE checked_ts > 0 ORDER BY last_status DESC, last_ms DESC LIMIT 6'),
@@ -201,7 +202,11 @@ export async function maybeRunChronicler(
     };
   }
 
-  const rows = metricsRes.results as Array<Record<string, unknown>>;
+  let rows = metricsRes.results as Array<Record<string, unknown>>;
+  if (rows.length === 0) {
+    const fb = await env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 3').all();
+    rows = (fb.results as Array<Record<string, unknown>>).reverse();
+  }
   if (rows.length === 0 && !force) {
     return { skipped: true, reason: 'no_metrics' };
   }
@@ -221,6 +226,15 @@ export async function maybeRunChronicler(
     }
   }
 
+  const allNodes = (allNodesRes.results ?? []) as Array<{ id: number; state: number; energy: number }>;
+  const fert = computeBiomeFertility(allNodes);
+  const biomesSummary = BIOMES.map((b) => {
+    const list = allNodes.filter((n) => biomeOf(Number(n.id)).id === b.id);
+    const active = list.filter((n) => Number(n.state) === 1).length;
+    const avgE = list.reduce((s, n) => s + Number(n.energy), 0) / Math.max(1, list.length);
+    return { biome: b.label, active: active + '/' + list.length, avg_energy: Number(avgE.toFixed(1)), fertility: fert[b.id] };
+  });
+
   const probeRows = (probesRes.results ?? []) as Array<{ ch: number; scout_node: number; url: string; last_status: number; last_ms: number }>;
   const probeErrors = probeRows.filter((p) => p.last_status === 0 || p.last_status >= 400).length;
 
@@ -237,7 +251,7 @@ export async function maybeRunChronicler(
     dormantRatio: dormantCount / totalNodes,
     avgEnergy: Number(Number(last.avg_energy ?? 0).toFixed(1)),
     avgMonotony: Number(Number(last.avg_monotony ?? 0).toFixed(1)),
-    diversity: Number(Number(last.diversity ?? 0).toFixed(2)),
+    diversity: Number(Number(last.diversity ?? state.diversity_ema ?? 0.8).toFixed(2)),
     pktOk: sum('pkt_ok'),
     pktErr: sum('pkt_err'),
     errRate: sum('pkt_err') / pktTotal,
@@ -277,6 +291,7 @@ export async function maybeRunChronicler(
   const dossier = {
     suggested_lens: lens,
     mood,
+    biomes: biomesSummary,
     network: {
       active: stats.activeCount,
       dormant: stats.dormantCount,
@@ -314,9 +329,9 @@ export async function maybeRunChronicler(
     'Ты — талантливый автор коротких документально-художественных заметок о цифровом микромире, поделённом на четыре области: Оазис, Фронтир, Архив и Шторм.',
     'Настроение главы: ' + tone + '.',
     'Строгие правила:',
-    '1. Пиши строго на чистом, естественном русском языке — НИКАКИХ английских слов (кроме названий сервисов и аббревиатуры DRER).',
+    '1. Пиши строго на чистом, живом русском языке — без английских слов (кроме названий сервисов и аббревиатуры DRER) и без канцеляризмов вроде «пятичленная команда» или «солидный градус».',
     '2. НИКОГДА не упоминай технические ключи вроде drer_wave, bypass_spike, generation_shift, ch или названия полей JSON.',
-    '3. НЕ повторяй штампы вроде «в пространстве узлов вздулся воздух» или «дрезерная энергия». Начни сразу с живой детали.',
+    '3. НЕ начинай со штампов вроде «в пространстве узлов» или «в глубине микромира» — начинай сразу с конкретной детали.',
     '4. Раскрой один фокус (ориентир: ' + lens + ') в 2–3 коротких абзаца (110–190 слов). Без списков и заголовков.',
   ].join(String.fromCharCode(10));
 

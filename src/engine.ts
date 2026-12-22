@@ -31,6 +31,7 @@ export interface NodeRow {
   dormant_streak: number;
   fitness: number;
   genome: string;
+  mem4: number;
 }
 
 export interface EdgeRow {
@@ -89,6 +90,20 @@ export function biomeOf(nodeId: number): BiomeSpec {
   return BIOMES[clamp(idx, 0, 3)];
 }
 
+export function computeBiomeFertility(nodes: Array<{ id: number; state: number }>): number[] {
+  const active = [0, 0, 0, 0];
+  const total = [0, 0, 0, 0];
+  for (const n of nodes) {
+    const bid = biomeOf(Number(n.id)).id;
+    total[bid] += 1;
+    if (Number(n.state) === 1) active[bid] += 1;
+  }
+  return [0, 1, 2, 3].map((bid) => {
+    const load = total[bid] > 0 ? active[bid] / total[bid] : 0;
+    return Number(clamp(1.35 - 0.55 * load, 0.75, 1.35).toFixed(2));
+  });
+}
+
 function popcount16(m: number): number {
   let x = m & 0xFFFF;
   let c = 0;
@@ -97,6 +112,17 @@ function popcount16(m: number): number {
     x >>>= 1;
   }
   return c;
+}
+
+function analyzeMem4(mem4: number): { errStreak: number; repeatStreak: number } {
+  const ops = [mem4 & 0xF, (mem4 >>> 4) & 0xF, (mem4 >>> 8) & 0xF, (mem4 >>> 12) & 0xF];
+  let errStreak = 0;
+  let repeatStreak = 0;
+  for (let i = 0; i < 4; i++) {
+    if (ops[i] === OP.ERR) errStreak += 1;
+    if (ops[i] !== 0 && ops[i] === ops[0]) repeatStreak += 1;
+  }
+  return { errStreak, repeatStreak };
 }
 
 export interface LineageStat {
@@ -177,28 +203,38 @@ function ensureNodeGenome(node: NodeRow): boolean {
     node.fitness = 0;
     changed = true;
   }
+  if (!Number.isFinite(node.mem4)) {
+    node.mem4 = 0;
+    changed = true;
+  }
   return changed;
 }
 
 const SensorModule = {
-  updateMonotony(node: NodeRow, inPkt: number): boolean {
+  updateMonotony(node: NodeRow, inPkt: number): { isNovel: boolean; errStreak: number; repeatStreak: number } {
     if (inPkt === 0) {
       node.silent_ticks = Math.min(255, node.silent_ticks + 1);
       node.monotony = clamp(node.monotony + 7, 0, 255);
-      return false;
+      const ms = analyzeMem4(node.mem4);
+      return { isNovel: false, errStreak: ms.errStreak, repeatStreak: ms.repeatStreak };
     }
     const cur = unpack3(inPkt);
     const prev = unpack3(node.last_in_pkt);
+    node.mem4 = ((node.mem4 << 4) | (cur.op & 0xF)) & 0xFFFF;
+    const ms = analyzeMem4(node.mem4);
+
     const sameOpCh = cur.op === prev.op && cur.ch === prev.ch;
     const valDiff = Math.abs(cur.val - prev.val);
     const isNovel = !sameOpCh || valDiff >= 22 || (cur.flags & FL.NOVEL) !== 0;
 
-    node.monotony = isNovel
-      ? clamp(Math.floor(node.monotony * 0.65 - 6), 0, 255)
-      : clamp(node.monotony + (valDiff < 10 ? 15 : 8), 0, 255);
+    let mono = isNovel
+      ? Math.floor(node.monotony * 0.65 - 6)
+      : node.monotony + (valDiff < 10 ? 15 : 8);
+    if (ms.repeatStreak >= 3) mono += 10;
+    node.monotony = clamp(mono, 0, 255);
     node.silent_ticks = 0;
     node.last_in_pkt = inPkt;
-    return isNovel;
+    return { isNovel, errStreak: ms.errStreak, repeatStreak: ms.repeatStreak };
   },
 
   contractedEdges(edges: EdgeRow[], op: number, ch: number): EdgeRow[] {
@@ -219,7 +255,8 @@ const EgoMaskModule = {
     node: NodeRow,
     gene: DecodedGenome,
     inPkt: number,
-    isNovel: boolean
+    isNovel: boolean,
+    errStreak: number
   ): { accept: boolean; outPkt: number; sameClan: boolean; specialistHit: boolean } {
     if (inPkt === 0) {
       const ch = (node.id + (node.age_ticks & 3)) & 0xF;
@@ -236,9 +273,10 @@ const EgoMaskModule = {
     const specialistHit = chMatch && popcount16(node.ch_mask) <= 8;
 
     const kinBonus = sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.8);
+    const errGuard = errStreak >= 2 ? 12 : 0;
     const monotonyDrop = Math.floor(node.monotony / 7) + Math.floor(node.silent_ticks / 4);
     const effThresh = clamp(
-      node.base_thresh - monotonyDrop - node.drer_bias - kinBonus,
+      node.base_thresh + errGuard - monotonyDrop - node.drer_bias - kinBonus,
       12,
       245
     );
@@ -507,6 +545,8 @@ export function runTickBatch(
     const uniqueOut = new Set<number>();
     let outCount = 0;
 
+    const biomeFert = computeBiomeFertility(nodes);
+
     if (activePulses.length > 0) {
       activePulses = DRERHook.propagate(
         activePulses,
@@ -532,6 +572,7 @@ export function runTickBatch(
 
     for (const node of nodes) {
       const biome = biomeOf(node.id);
+      const fert = biomeFert[biome.id];
       const gene = geneById.get(node.id) ?? decodeGenome(node.genome);
       node.age_ticks += 1;
       node.fitness *= 0.994;
@@ -584,6 +625,7 @@ export function runTickBatch(
         node.age_ticks = 0;
         node.fitness = 0;
         node.drer_bias = 0;
+        node.mem4 = 0;
 
         geneById.set(node.id, decodeGenome(node.genome));
         for (const e of outBySrc.get(node.id) ?? []) {
@@ -616,18 +658,20 @@ export function runTickBatch(
 
       const inPkt = mailbox.get(node.id) ?? 0;
       const startEnergy = node.energy;
-      const isNovel = SensorModule.updateMonotony(node, inPkt);
+      const { isNovel, errStreak, repeatStreak } = SensorModule.updateMonotony(node, inPkt);
       const { accept, outPkt, sameClan, specialistHit } = EgoMaskModule.filterAndEmit(
         node,
         gene,
         inPkt,
-        isNovel
+        isNovel,
+        errStreak
       );
 
-      // Calibrated scarcity + evolutionary trade-offs
       const complexityTax = Math.floor(node.complexity / 3);
       const loudTax = gene.valShift > 18 ? 1 : 0;
-      let energyDelta = -(biome.upkeep + complexityTax + loudTax);
+      const crowdTax = fert <= 0.85 ? 1 : 0;
+      const sparseBonus = fert >= 1.15 ? 1 : 0;
+      let energyDelta = -(biome.upkeep + complexityTax + loudTax + crowdTax) + sparseBonus;
 
       if (accept) {
         energyDelta += biome.acceptGain;
@@ -675,7 +719,6 @@ export function runTickBatch(
           nextMailbox.set(chosen.dst_id, outPkt);
           energyDelta -= chosen.energy_cost;
 
-          // Real altruism cost: highly cooperative nodes spend extra energy to boost trust
           let trustGain = 1;
           if (gene.coop >= 10 && node.energy > 18) {
             energyDelta -= 1;
@@ -686,7 +729,8 @@ export function runTickBatch(
             chosen.trust = clamp(chosen.trust + trustGain, 0, 100);
             chosen.weight = clamp(chosen.weight + 2, 0, 255);
           } else if (opOut === OP.ERR) {
-            chosen.trust = clamp(chosen.trust - biome.errTrustDrop, 0, 100);
+            const penalty = biome.errTrustDrop + (errStreak >= 2 ? 3 : 0);
+            chosen.trust = clamp(chosen.trust - penalty, 0, 100);
             chosen.weight = clamp(chosen.weight - 4, 0, 255);
             if (chosen.trust < 15) chosen.cooldown = 4;
           }
@@ -701,7 +745,7 @@ export function runTickBatch(
 
       const blockedContract = outPkt !== 0 && !delivered;
       const boredTrigger =
-        node.monotony >= Math.min(node.bypass_thresh, 140) &&
+        (node.monotony >= Math.min(node.bypass_thresh, 140) || repeatStreak >= 3) &&
         rand() < 0.22 + gene.risk / 40 + (biome.id === 3 ? 0.1 : 0);
 
       if (blockedContract || boredTrigger) {

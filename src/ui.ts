@@ -4,56 +4,69 @@ export function renderDashboard(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>cf-microworld v3</title>
+  <title>cf-microworld v4</title>
   <style>
-    :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
+    :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--sub:#11141a;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
     *{box-sizing:border-box}
-    body{margin:0;padding:20px;font:14px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt)}
+    body{margin:0;padding:16px;font:14px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt)}
     .wrap{max-width:980px;margin:0 auto}
     h1{margin:0 0 4px;font-size:20px}
-    .sub{color:var(--mut);font-size:13px;margin-bottom:16px}
-    .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+    h2{margin:0 0 10px;font-size:15px}
+    .sub{color:var(--mut);font-size:13px;margin-bottom:14px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
     .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-    input{flex:1;min-width:160px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
+    input{flex:1;min-width:150px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
     input.sm{flex:0 0 82px;min-width:72px}
     button{background:#222836;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}
     button:hover{border-color:var(--acc)}
     button.pri{background:var(--acc);color:#06101f;border-color:var(--acc);font-weight:600}
     button.sm{padding:4px 9px;font-size:12px}
     button:disabled{opacity:.5;cursor:wait}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:14px}
-    .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-    .stat .k{color:var(--mut);font-size:12px}
-    .stat .v{font-size:20px;font-weight:700;margin-top:4px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-bottom:12px}
+    .sparks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+    .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px}
+    .stat.inner{background:var(--sub)}
+    .stat .k{color:var(--mut);font-size:11px}
+    .stat .v{font-size:19px;font-weight:700;margin-top:3px}
     .stat .s{color:var(--mut);font-size:11px;margin-top:2px}
-    .bar{height:8px;background:#0c0e12;border-radius:99px;overflow:hidden;margin-top:8px}
+    .bar{height:7px;background:#0c0e12;border-radius:99px;overflow:hidden;margin-top:7px}
     .bar>div{height:100%;background:var(--ok);width:0%}
     pre{margin:0;white-space:pre-wrap;word-break:break-word;background:#0c0e12;border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.45 ui-monospace,monospace;color:#cdd6f4;max-height:220px;overflow:auto}
+    .mapwrap{display:flex;flex-direction:column;align-items:center;gap:8px}
+    svg.map{width:100%;max-width:440px;height:auto;background:#0c0e12;border:1px solid var(--line);border-radius:12px}
+    .nodeinfo{width:100%;font:12px ui-monospace,monospace;color:#cdd6f4;background:var(--sub);border:1px solid var(--line);border-radius:8px;padding:8px 10px;text-align:center}
+    .legend{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;font-size:11px;color:var(--mut)}
+    .list{display:flex;flex-direction:column;gap:8px}
+    .item{background:var(--sub);border:1px solid var(--line);border-radius:10px;padding:10px}
+    .itemTop{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .itemSub{font-size:12px;color:var(--mut);margin-top:4px;word-break:break-word}
+    code{font:11px ui-monospace,monospace;color:#93c5fd;word-break:break-all}
     table{width:100%;border-collapse:collapse;font-size:12px}
-    th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+    th,td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
     th:first-child,td:first-child{text-align:left}
     th{color:var(--mut);font-weight:600}
-    code{font:11px ui-monospace,monospace;color:#93c5fd}
     .chron{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
     .chron:first-child{border-top:0;padding-top:0;margin-top:0}
     .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin-bottom:6px}
-    .badge{padding:2px 8px;border-radius:99px;background:#232a3a;color:var(--txt);font-weight:600}
+    .badge{padding:2px 8px;border-radius:99px;background:#232a3a;color:var(--txt);font-weight:600;font-size:11px}
+    .badge.ok{background:#123326;color:var(--ok)}
+    .badge.warn{background:#382a10;color:var(--warn)}
+    .badge.err{background:#3a1919;color:var(--err)}
     .body{white-space:pre-wrap;line-height:1.6}
     .ok{color:var(--ok)}.err{color:var(--err)}.warn{color:var(--warn)}
     .hide{display:none}
-    h2{margin:0 0 10px;font-size:15px}
   </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>cf-microworld v3</h1>
-  <div class="sub">4 биома · компромиссы цены признаков · Statuspage пробы · Летописец без штампов</div>
+  <h1>cf-microworld v4</h1>
+  <div class="sub">Память mem4 · плодородие биомов · карта 64 узлов · автосмена разведчиков</div>
 
   <div class="card">
     <div class="row">
       <input id="tok" type="password" placeholder="Вставь ADMIN_TOKEN">
       <button class="pri" id="btnLogin">Подключить</button>
-      <button id="btnClear" class="hide">Сбросить токен</button>
+      <button id="btnClear" class="hide">Сбросить</button>
     </div>
     <div id="msg" class="sub" style="margin:8px 0 0">Токен хранится только локально в этом браузере.</div>
   </div>
@@ -63,8 +76,8 @@ export function renderDashboard(): string {
       <button id="btnRefresh">Обновить</button>
       <button class="pri" id="btnTick">Запустить такт</button>
       <button id="btnChron">Написать главу</button>
-      <button id="btnReport">Собрать отчёт</button>
-      <button id="btnTg">Подключить TG-бота</button>
+      <button id="btnReport">Отчёт</button>
+      <button id="btnTg">TG-бот</button>
     </div>
 
     <div class="grid">
@@ -73,39 +86,48 @@ export function renderDashboard(): string {
       <div class="stat"><div class="k">Поколение / Кланы</div><div class="v" id="sGen">—</div></div>
       <div class="stat"><div class="k">Энергия / Скука</div><div class="v" id="sEn">—</div></div>
       <div class="stat"><div class="k">Разнообразие</div><div class="v" id="sDiv">—</div></div>
-      <div class="stat"><div class="k">Нейроны AI сегодня</div><div class="v" id="sAi">—</div><div class="bar"><div id="aiBar"></div></div></div>
+      <div class="stat"><div class="k">Нейроны AI</div><div class="v" id="sAi">—</div><div class="bar"><div id="aiBar"></div></div></div>
     </div>
 
     <div class="card">
-      <h2>Биомы (Оазис · Фронтир · Архив · Шторм)</h2>
+      <h2>Карта роя (64 узла · 4 биома)</h2>
+      <div class="mapwrap">
+        <svg id="ecoMap" class="map" viewBox="0 0 420 420"></svg>
+        <div class="legend">
+          <span>Цвет = клан (hue)</span>
+          <span>Размер = сложность</span>
+          <span>Пунктир = bypass</span>
+          <span>Белая точка = разведчик</span>
+        </div>
+        <div id="nodeInfo" class="nodeinfo">Нажми на любой узел, чтобы посмотреть его данные.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Графики (последние 2 часа)</h2>
+      <div class="sparks" id="sparks"></div>
+    </div>
+
+    <div class="card">
+      <h2>Биомы (население · плодородие)</h2>
       <div class="grid" id="biomesGrid" style="margin-bottom:0"></div>
     </div>
 
     <div class="card">
       <h2>Топ-династии (кланы и геном)</h2>
-      <div style="overflow:auto">
-        <table>
-          <thead><tr><th>Клан</th><th>Узлов</th><th>Max Gen</th><th>Avg Fit</th><th>Геном</th><th>Черты</th></tr></thead>
-          <tbody id="clansTbl"></tbody>
-        </table>
-      </div>
+      <div class="list" id="clansList"></div>
     </div>
 
     <div class="card">
       <h2>Внешние пробы (Сборщик полезностей)</h2>
       <div class="row" style="margin-bottom:10px">
-        <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch 0..15">
+        <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch">
         <input id="pScout" class="sm" type="number" min="0" max="63" placeholder="узел">
         <input id="pUrl" type="url" placeholder="https://status.epicgames.com/api/v2/summary.json">
         <button id="btnProbeAdd">Сохранить</button>
         <button id="btnProbeSeed">Демо-цели</button>
       </div>
-      <div style="overflow:auto">
-        <table>
-          <thead><tr><th>ch</th><th>URL</th><th>Узел</th><th>Статус</th><th>мс</th><th>Проверка</th><th></th></tr></thead>
-          <tbody id="probesTbl"></tbody>
-        </table>
-      </div>
+      <div class="list" id="probesList"></div>
     </div>
 
     <div class="card">
@@ -117,7 +139,7 @@ export function renderDashboard(): string {
       <h2>Последние бакеты метрик (5 мин)</h2>
       <div style="overflow:auto">
         <table>
-          <thead><tr><th>Время</th><th>Акт/Спят</th><th>Энерг.</th><th>Скука</th><th>Див.</th><th>Bypass</th><th>DRER</th><th>Рожд./Ген</th></tr></thead>
+          <thead><tr><th>Время</th><th>Акт/Сп</th><th>Эн.</th><th>Скука</th><th>Див.</th><th>Byp</th><th>DRER</th><th>Р/Г</th></tr></thead>
           <tbody id="tbl"></tbody>
         </table>
       </div>
@@ -132,8 +154,17 @@ export function renderDashboard(): string {
 
 <script>
   const $ = (id) => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
   const KEY = 'mw_admin_token';
+  const HUE_PAL = ['#60a5fa','#34d399','#fbbf24','#f87171','#a78bfa','#22d3ee','#fb923c','#f472b6','#4ade80','#818cf8','#facc15','#e879f9','#2dd4bf','#fda4af','#93c5fd','#a3e635'];
+  const B_CENTER = [[110,110,'Оазис','#3ecf8e'],[310,110,'Фронтир','#f5a524'],[110,310,'Архив','#5b9dff'],[310,310,'Шторм','#f472b6']];
   let token = localStorage.getItem(KEY) || '';
+
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attrs) el.setAttribute(k, String(attrs[k]));
+    return el;
+  }
 
   function setMsg(text, cls) {
     const el = $('msg');
@@ -143,7 +174,15 @@ export function renderDashboard(): string {
 
   function fmtTime(sec) {
     if (!sec) return '—';
-    return new Date(sec * 1000).toLocaleString('ru-RU', { hour12: false });
+    return new Date(sec * 1000).toLocaleString('ru-RU', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12: false });
+  }
+
+  function fmtUrlShort(raw) {
+    try {
+      const u = new URL(raw);
+      const p = u.pathname === '/' ? '' : (u.pathname.length > 26 ? u.pathname.slice(0, 24) + '…' : u.pathname);
+      return u.hostname + p;
+    } catch { return raw; }
   }
 
   async function api(path, method, body) {
@@ -165,53 +204,163 @@ export function renderDashboard(): string {
     });
   }
 
+  function renderMap(map, probes) {
+    const svg = $('ecoMap');
+    svg.textContent = '';
+    const nodes = (map && map.nodes) || [];
+    const edges = (map && map.edges) || [];
+    const pulses = (map && map.pulses) || [];
+    const scoutSet = new Set((probes || []).map((p) => Number(p.scout_node)));
+    const pulseMap = new Map();
+    pulses.forEach((p) => pulseMap.set(p[0], Math.max(pulseMap.get(p[0]) || 0, Math.abs(p[1]))));
+
+    B_CENTER.forEach((bc) => {
+      svg.appendChild(svgEl('circle', { cx: bc[0], cy: bc[1], r: 86, fill: bc[3], 'fill-opacity': '0.05', stroke: bc[3], 'stroke-opacity': '0.28', 'stroke-width': '1' }));
+      const lbl = svgEl('text', { x: bc[0], y: bc[1] - 4, 'text-anchor': 'middle', fill: bc[3], 'font-size': '12', 'font-weight': '700', opacity: '0.85' });
+      lbl.textContent = bc[2];
+      svg.appendChild(lbl);
+    });
+
+    const pos = new Map();
+    nodes.forEach((n) => {
+      const id = n[0];
+      const bid = n[6] & 3;
+      const idx = id % 16;
+      const ang = (idx / 16) * Math.PI * 2 - Math.PI / 2;
+      const bc = B_CENTER[bid];
+      pos.set(id, [bc[0] + Math.cos(ang) * 62, bc[1] + Math.sin(ang) * 62]);
+    });
+
+    edges.slice(0, 110).forEach((e) => {
+      const a = pos.get(e[0]);
+      const b = pos.get(e[1]);
+      if (!a || !b) return;
+      const isByp = e[2] === 2;
+      svg.appendChild(svgEl('line', {
+        x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1),
+        stroke: isByp ? '#f5a524' : '#5b9dff',
+        'stroke-opacity': isByp ? '0.45' : '0.16',
+        'stroke-width': isByp ? '1.3' : '0.8',
+        'stroke-dasharray': isByp ? '3,3' : 'none'
+      }));
+    });
+
+    nodes.forEach((n) => {
+      const p = pos.get(n[0]);
+      if (!p) return;
+      const id = n[0], st = n[1], en = n[2], comp = n[3], hue = n[4], lin = n[5], bid = n[6], gen = n[7];
+      const col = HUE_PAL[hue & 15] || '#60a5fa';
+      const r = 4.2 + Math.min(7, comp) * 0.55;
+      const amp = pulseMap.get(id) || 0;
+      if (amp > 0) {
+        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 5).toFixed(1), fill: 'none', stroke: '#fde68a', 'stroke-opacity': '0.65', 'stroke-width': '1.5' }));
+      }
+      const c = svgEl('circle', {
+        cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1),
+        fill: st === 1 ? col : '#0c0e12',
+        'fill-opacity': st === 1 ? String(0.35 + (en / 255) * 0.65) : '1',
+        stroke: col, 'stroke-width': st === 1 ? '1.1' : '1.4', style: 'cursor:pointer'
+      });
+      c.onclick = () => {
+        $('nodeInfo').textContent = 'Узел #' + id + ' · ' + B_CENTER[bid & 3][2] + ' · клан #' + lin + ' · g' + gen + ' · E=' + en + ' · C=' + comp + (st === 1 ? ' · акт' : ' · спит') + (scoutSet.has(id) ? ' · разведчик' : '');
+      };
+      svg.appendChild(c);
+      if (scoutSet.has(id)) {
+        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: '2.1', fill: '#ffffff', 'pointer-events': 'none' }));
+      }
+    });
+  }
+
+  function renderSparklines(metrics) {
+    const box = $('sparks');
+    box.textContent = '';
+    const rows = (metrics || []).slice().reverse();
+    if (!rows.length) return;
+    const defs = [
+      { title: 'Энергия (ср.)', key: 'avg_energy', max: 255, col: '#3ecf8e', fmt: (v) => Number(v).toFixed(1) },
+      { title: 'Активные узлы', key: 'active_nodes', max: 64, col: '#5b9dff', fmt: (v) => String(v) },
+      { title: 'Скука (ср.)', key: 'avg_monotony', max: 255, col: '#f5a524', fmt: (v) => Number(v).toFixed(0) }
+    ];
+    defs.forEach((d) => {
+      const card = document.createElement('div');
+      card.className = 'stat inner';
+      const last = rows[rows.length - 1][d.key];
+      const top = document.createElement('div'); top.className = 'itemTop';
+      const k = document.createElement('div'); k.className = 'k'; k.textContent = d.title;
+      const v = document.createElement('div'); v.style.fontWeight = '700'; v.style.color = d.col; v.textContent = d.fmt(last);
+      top.appendChild(k); top.appendChild(v); card.appendChild(top);
+      const svg = svgEl('svg', { viewBox: '0 0 200 44', style: 'width:100%;height:44px;margin-top:6px' });
+      const pts = rows.map((r, i) => {
+        const x = rows.length === 1 ? 100 : (i / (rows.length - 1)) * 196 + 2;
+        const val = Math.max(0, Math.min(d.max, Number(r[d.key] || 0)));
+        const y = 40 - (val / d.max) * 36;
+        return x.toFixed(1) + ',' + y.toFixed(1);
+      }).join(' ');
+      svg.appendChild(svgEl('polyline', { fill: 'none', stroke: d.col, 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', points: pts }));
+      card.appendChild(svg);
+      box.appendChild(card);
+    });
+  }
+
   function renderBiomes(list) {
     const g = $('biomesGrid');
     g.textContent = '';
     (list || []).forEach((b) => {
       const box = document.createElement('div');
-      box.className = 'stat';
-      box.style.background = '#101319';
+      box.className = 'stat inner';
       const k = document.createElement('div'); k.className = 'k'; k.textContent = b.label;
       const v = document.createElement('div'); v.className = 'v'; v.textContent = b.active + '/' + b.total;
-      const s = document.createElement('div'); s.className = 's'; s.textContent = 'E=' + b.avg_energy + ' · скука=' + b.avg_mono;
+      const s = document.createElement('div'); s.className = 's'; s.textContent = 'E=' + b.avg_energy + ' · ск=' + b.avg_mono + ' · плод=' + (b.fertility ?? 1);
       box.appendChild(k); box.appendChild(v); box.appendChild(s);
       g.appendChild(box);
     });
   }
 
+  function renderClans(clans) {
+    const box = $('clansList');
+    box.textContent = '';
+    (clans || []).forEach((c) => {
+      const item = document.createElement('div'); item.className = 'item';
+      const top = document.createElement('div'); top.className = 'itemTop';
+      const left = document.createElement('div'); left.style.fontWeight = '700'; left.textContent = 'Клан #' + c.lineage_id + ' · ' + c.members + ' узл.';
+      const right = document.createElement('div'); right.className = 'meta'; right.style.margin = '0';
+      const bg = document.createElement('span'); bg.className = 'badge'; bg.textContent = 'g' + c.max_gen;
+      const bf = document.createElement('span'); bf.className = 'badge'; bf.textContent = 'fit ' + (c.avg_fit ?? 0);
+      right.appendChild(bg); right.appendChild(bf);
+      top.appendChild(left); top.appendChild(right);
+      const sub = document.createElement('div'); sub.className = 'itemSub';
+      const code = document.createElement('code'); code.textContent = c.genome || '—';
+      const tr = document.createTextNode('  ·  ' + (c.traits || '—'));
+      sub.appendChild(code); sub.appendChild(tr);
+      item.appendChild(top); item.appendChild(sub);
+      box.appendChild(item);
+    });
+  }
+
   function renderProbes(list) {
-    const pt = $('probesTbl');
-    pt.textContent = '';
+    const box = $('probesList');
+    box.textContent = '';
     if (!list.length) {
-      const tr = document.createElement('tr');
-      const td = document.createElement('td');
-      td.colSpan = 7;
-      td.textContent = 'Цели не заданы — нажми «Демо-цели» или добавь свой URL.';
-      td.style.color = '#8b95a7';
-      tr.appendChild(td);
-      pt.appendChild(tr);
-      return;
+      const d = document.createElement('div'); d.className = 'sub'; d.style.margin = '0';
+      d.textContent = 'Цели не заданы — нажми «Демо-цели» или добавь свой URL.';
+      box.appendChild(d); return;
     }
     list.forEach((p) => {
-      const tr = document.createElement('tr');
-      const cCh = document.createElement('td'); cCh.textContent = String(p.ch); tr.appendChild(cCh);
-      const cUrl = document.createElement('td'); cUrl.textContent = p.url; cUrl.style.textAlign = 'left'; tr.appendChild(cUrl);
-      const cSc = document.createElement('td'); cSc.textContent = '#' + p.scout_node; tr.appendChild(cSc);
-      const cSt = document.createElement('td');
-      cSt.textContent = p.checked_ts ? String(p.last_status || 'ERR') : '—';
-      if (p.checked_ts) cSt.className = p.last_status >= 200 && p.last_status < 300 ? 'ok' : p.last_status === 429 ? 'warn' : 'err';
-      tr.appendChild(cSt);
-      const cMs = document.createElement('td'); cMs.textContent = p.checked_ts ? String(p.last_ms) : '—'; tr.appendChild(cMs);
-      const cTm = document.createElement('td'); cTm.textContent = fmtTime(p.checked_ts); tr.appendChild(cTm);
-      const cDel = document.createElement('td');
-      const btn = document.createElement('button');
-      btn.textContent = '×';
-      btn.className = 'sm';
-      btn.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
-      cDel.appendChild(btn);
-      tr.appendChild(cDel);
-      pt.appendChild(tr);
+      const item = document.createElement('div'); item.className = 'item';
+      const top = document.createElement('div'); top.className = 'itemTop';
+      const left = document.createElement('div'); left.style.fontWeight = '600'; left.textContent = 'ch ' + p.ch + ' · ' + fmtUrlShort(p.url);
+      const right = document.createElement('div'); right.className = 'row'; right.style.gap = '6px';
+      const st = document.createElement('span');
+      st.className = 'badge ' + (!p.checked_ts ? '' : (p.last_status >= 200 && p.last_status < 300 ? 'ok' : p.last_status === 429 ? 'warn' : 'err'));
+      st.textContent = p.checked_ts ? ((p.last_status || 'ERR') + ' · ' + p.last_ms + 'мс') : 'ожидает';
+      const del = document.createElement('button'); del.textContent = '×'; del.className = 'sm';
+      del.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
+      right.appendChild(st); right.appendChild(del);
+      top.appendChild(left); top.appendChild(right);
+      const sub = document.createElement('div'); sub.className = 'itemSub';
+      sub.textContent = 'разведчик #' + p.scout_node + ' · ' + fmtTime(p.checked_ts);
+      item.appendChild(top); item.appendChild(sub);
+      box.appendChild(item);
     });
   }
 
@@ -230,21 +379,10 @@ export function renderDashboard(): string {
     $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
     $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
 
+    renderMap(d.map, d.probes || []);
+    renderSparklines(d.recent_metrics || []);
     renderBiomes(d.biomes || []);
-
-    const ct = $('clansTbl');
-    ct.textContent = '';
-    clans.forEach((c) => {
-      const tr = document.createElement('tr');
-      const tdId = document.createElement('td'); tdId.textContent = '#' + c.lineage_id; tr.appendChild(tdId);
-      const tdM = document.createElement('td'); tdM.textContent = String(c.members); tr.appendChild(tdM);
-      const tdG = document.createElement('td'); tdG.textContent = 'g' + c.max_gen; tr.appendChild(tdG);
-      const tdF = document.createElement('td'); tdF.textContent = String(c.avg_fit ?? 0); tr.appendChild(tdF);
-      const tdGn = document.createElement('td'); const code = document.createElement('code'); code.textContent = c.genome || '—'; tdGn.appendChild(code); tr.appendChild(tdGn);
-      const tdTr = document.createElement('td'); tdTr.textContent = c.traits || '—'; tdTr.style.textAlign = 'left'; tr.appendChild(tdTr);
-      ct.appendChild(tr);
-    });
-
+    renderClans(clans);
     renderProbes(d.probes || []);
 
     const tbody = $('tbl');
