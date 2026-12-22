@@ -4,7 +4,7 @@ export function renderDashboard(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>cf-microworld v4</title>
+  <title>cf-microworld v5</title>
   <style>
     :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--sub:#11141a;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
     *{box-sizing:border-box}
@@ -23,7 +23,7 @@ export function renderDashboard(): string {
     button.sm{padding:4px 9px;font-size:12px}
     button:disabled{opacity:.5;cursor:wait}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-bottom:12px}
-    .sparks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+    .sparks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
     .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px}
     .stat.inner{background:var(--sub)}
     .stat .k{color:var(--mut);font-size:11px}
@@ -59,8 +59,8 @@ export function renderDashboard(): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>cf-microworld v4</h1>
-  <div class="sub">Память mem4 · плодородие биомов · карта 64 узлов · выбор модели Летописца</div>
+  <h1>cf-microworld v5</h1>
+  <div class="sub">Саморегуляция популяции (64..128) · термостат D1 · память mem4 · биомы</div>
 
   <div class="card">
     <div class="row">
@@ -81,16 +81,16 @@ export function renderDashboard(): string {
     </div>
 
     <div class="grid">
-      <div class="stat"><div class="k">Всего тактов</div><div class="v" id="sTick">—</div></div>
-      <div class="stat"><div class="k">Узлы (акт / спят)</div><div class="v" id="sNodes">—</div></div>
+      <div class="stat"><div class="k">Популяция</div><div class="v" id="sPop">—</div><div class="s" id="sPopSub">64..128</div></div>
+      <div class="stat"><div class="k">Узлы (акт / спят)</div><div class="v" id="sNodes">—</div><div class="s" id="sTick">—</div></div>
       <div class="stat"><div class="k">Поколение / Кланы</div><div class="v" id="sGen">—</div></div>
-      <div class="stat"><div class="k">Энергия / Скука</div><div class="v" id="sEn">—</div></div>
-      <div class="stat"><div class="k">Разнообразие</div><div class="v" id="sDiv">—</div></div>
+      <div class="stat"><div class="k">Энергия / Скука</div><div class="v" id="sEn">—</div><div class="s" id="sDiv">—</div></div>
+      <div class="stat"><div class="k">Записи D1</div><div class="v" id="sD1">—</div><div class="bar"><div id="d1Bar"></div></div></div>
       <div class="stat"><div class="k">Нейроны AI</div><div class="v" id="sAi">—</div><div class="bar"><div id="aiBar"></div></div></div>
     </div>
 
     <div class="card">
-      <h2>Карта роя (64 узла · 4 биома)</h2>
+      <h2 id="mapTitle">Карта роя (4 биома)</h2>
       <div class="mapwrap">
         <svg id="ecoMap" class="map" viewBox="0 0 420 420"></svg>
         <div class="legend">
@@ -122,7 +122,7 @@ export function renderDashboard(): string {
       <h2>Внешние пробы (Сборщик полезностей)</h2>
       <div class="row" style="margin-bottom:10px">
         <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch">
-        <input id="pScout" class="sm" type="number" min="0" max="63" placeholder="узел">
+        <input id="pScout" class="sm" type="number" min="0" max="191" placeholder="узел">
         <input id="pUrl" type="url" placeholder="https://status.epicgames.com/api/v2/summary.json">
         <button id="btnProbeAdd">Сохранить</button>
         <button id="btnProbeSeed">Демо-цели</button>
@@ -139,7 +139,7 @@ export function renderDashboard(): string {
       <h2>Последние бакеты метрик (5 мин)</h2>
       <div style="overflow:auto">
         <table>
-          <thead><tr><th>Время</th><th>Акт/Сп</th><th>Эн.</th><th>Скука</th><th>Див.</th><th>Byp</th><th>DRER</th><th>Р/Г</th></tr></thead>
+          <thead><tr><th>Время</th><th>Акт/Сп</th><th>Эн.</th><th>Скука</th><th>Див.</th><th>Byp</th><th>+/-</th><th>Ген</th></tr></thead>
           <tbody id="tbl"></tbody>
         </table>
       </div>
@@ -170,177 +170,119 @@ export function renderDashboard(): string {
     for (const k in attrs) el.setAttribute(k, String(attrs[k]));
     return el;
   }
-
-  function setMsg(text, cls) {
-    const el = $('msg');
-    el.textContent = text;
-    el.className = 'sub ' + (cls || '');
-  }
-
+  function setMsg(text, cls) { const el = $('msg'); el.textContent = text; el.className = 'sub ' + (cls || ''); }
   function fmtTime(sec) {
     if (!sec) return '—';
     return new Date(sec * 1000).toLocaleString('ru-RU', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12: false });
   }
-
+  function fmtK(v) { return v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(v); }
   function fmtUrlShort(raw) {
-    try {
-      const u = new URL(raw);
-      const p = u.pathname === '/' ? '' : (u.pathname.length > 26 ? u.pathname.slice(0, 24) + '…' : u.pathname);
-      return u.hostname + p;
-    } catch { return raw; }
+    try { const u = new URL(raw); const p = u.pathname === '/' ? '' : (u.pathname.length > 26 ? u.pathname.slice(0, 24) + '…' : u.pathname); return u.hostname + p; } catch { return raw; }
   }
-
   async function api(path, method, body) {
     const headers = { Authorization: 'Bearer ' + token };
     const opts = { method: method || 'GET', headers };
-    if (body !== undefined) {
-      headers['content-type'] = 'application/json';
-      opts.body = JSON.stringify(body);
-    }
+    if (body !== undefined) { headers['content-type'] = 'application/json'; opts.body = JSON.stringify(body); }
     const r = await fetch(path, opts);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (data.error || 'ошибка'));
     return data;
   }
-
   function setBusy(flag) {
-    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed', 'btnSaveModel'].forEach((id) => {
-      $(id).disabled = flag;
-    });
+    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed', 'btnSaveModel'].forEach((id) => { $(id).disabled = flag; });
   }
-
   function renderModelSelector(active, models) {
-    const sel = $('chronModel');
-    sel.textContent = '';
+    const sel = $('chronModel'); sel.textContent = '';
     const list = Array.isArray(models) ? models.slice() : [];
-    if (active && !list.some((m) => m.id === active)) {
-      list.unshift({ id: active, label: active + ' (текущая)' });
-    }
-    list.forEach((m) => {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      opt.textContent = m.label || m.id;
-      sel.appendChild(opt);
-    });
+    if (active && !list.some((m) => m.id === active)) list.unshift({ id: active, label: active + ' (текущая)' });
+    list.forEach((m) => { const opt = document.createElement('option'); opt.value = m.id; opt.textContent = m.label || m.id; sel.appendChild(opt); });
     if (active) sel.value = active;
     $('activeModel').textContent = active || '—';
   }
-
   function renderMap(map, probes) {
-    const svg = $('ecoMap');
-    svg.textContent = '';
-    const nodes = (map && map.nodes) || [];
-    const edges = (map && map.edges) || [];
-    const pulses = (map && map.pulses) || [];
+    const svg = $('ecoMap'); svg.textContent = '';
+    const nodes = (map && map.nodes) || []; const edges = (map && map.edges) || []; const pulses = (map && map.pulses) || [];
+    $('mapTitle').textContent = 'Карта роя (' + nodes.length + ' узлов · 4 биома)';
     const scoutSet = new Set((probes || []).map((p) => Number(p.scout_node)));
     const pulseMap = new Map();
     pulses.forEach((p) => pulseMap.set(p[0], Math.max(pulseMap.get(p[0]) || 0, Math.abs(p[1]))));
-
     B_CENTER.forEach((bc) => {
       svg.appendChild(svgEl('circle', { cx: bc[0], cy: bc[1], r: 86, fill: bc[3], 'fill-opacity': '0.05', stroke: bc[3], 'stroke-opacity': '0.28', 'stroke-width': '1' }));
       const lbl = svgEl('text', { x: bc[0], y: bc[1] - 4, 'text-anchor': 'middle', fill: bc[3], 'font-size': '12', 'font-weight': '700', opacity: '0.85' });
-      lbl.textContent = bc[2];
-      svg.appendChild(lbl);
+      lbl.textContent = bc[2]; svg.appendChild(lbl);
     });
-
+    // Dynamic layout: single ring up to 18 nodes/biome, concentric double ring above 18
+    const byBiome = [[], [], [], []];
+    nodes.forEach((n) => byBiome[n[6] & 3].push(n));
     const pos = new Map();
-    nodes.forEach((n) => {
-      const id = n[0];
-      const bid = n[6] & 3;
-      const idx = id % 16;
-      const ang = (idx / 16) * Math.PI * 2 - Math.PI / 2;
+    byBiome.forEach((list, bid) => {
       const bc = B_CENTER[bid];
-      pos.set(id, [bc[0] + Math.cos(ang) * 62, bc[1] + Math.sin(ang) * 62]);
+      const twoRings = list.length > 18;
+      const outerCount = twoRings ? Math.ceil(list.length * 0.6) : list.length;
+      const innerCount = Math.max(0, list.length - outerCount);
+      list.forEach((n, i) => {
+        const isInner = twoRings && i >= outerCount;
+        const cnt = isInner ? innerCount : outerCount;
+        const idx = isInner ? i - outerCount : i;
+        const rRing = isInner ? 40 : (twoRings ? 69 : 62);
+        const ang = (idx / Math.max(1, cnt)) * Math.PI * 2 - Math.PI / 2;
+        pos.set(n[0], [bc[0] + Math.cos(ang) * rRing, bc[1] + Math.sin(ang) * rRing]);
+      });
     });
-
-    edges.slice(0, 110).forEach((e) => {
-      const a = pos.get(e[0]);
-      const b = pos.get(e[1]);
-      if (!a || !b) return;
+    edges.slice(0, 130).forEach((e) => {
+      const a = pos.get(e[0]); const b = pos.get(e[1]); if (!a || !b) return;
       const isByp = e[2] === 2;
-      svg.appendChild(svgEl('line', {
-        x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1),
-        stroke: isByp ? '#f5a524' : '#5b9dff',
-        'stroke-opacity': isByp ? '0.45' : '0.16',
-        'stroke-width': isByp ? '1.3' : '0.8',
-        'stroke-dasharray': isByp ? '3,3' : 'none'
-      }));
+      svg.appendChild(svgEl('line', { x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1), stroke: isByp ? '#f5a524' : '#5b9dff', 'stroke-opacity': isByp ? '0.45' : '0.15', 'stroke-width': isByp ? '1.3' : '0.8', 'stroke-dasharray': isByp ? '3,3' : 'none' }));
     });
-
     nodes.forEach((n) => {
-      const p = pos.get(n[0]);
-      if (!p) return;
+      const p = pos.get(n[0]); if (!p) return;
       const id = n[0], st = n[1], en = n[2], comp = n[3], hue = n[4], lin = n[5], bid = n[6], gen = n[7];
       const col = HUE_PAL[hue & 15] || '#60a5fa';
-      const r = 4.2 + Math.min(7, comp) * 0.55;
+      const r = (nodes.length > 90 ? 3.5 : 4.2) + Math.min(7, comp) * 0.45;
       const amp = pulseMap.get(id) || 0;
-      if (amp > 0) {
-        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 5).toFixed(1), fill: 'none', stroke: '#fde68a', 'stroke-opacity': '0.65', 'stroke-width': '1.5' }));
-      }
-      const c = svgEl('circle', {
-        cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1),
-        fill: st === 1 ? col : '#0c0e12',
-        'fill-opacity': st === 1 ? String(0.35 + (en / 255) * 0.65) : '1',
-        stroke: col, 'stroke-width': st === 1 ? '1.1' : '1.4', style: 'cursor:pointer'
-      });
-      c.onclick = () => {
-        $('nodeInfo').textContent = 'Узел #' + id + ' · ' + B_CENTER[bid & 3][2] + ' · клан #' + lin + ' · g' + gen + ' · E=' + en + ' · C=' + comp + (st === 1 ? ' · акт' : ' · спит') + (scoutSet.has(id) ? ' · разведчик' : '');
-      };
+      if (amp > 0) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 4.5).toFixed(1), fill: 'none', stroke: '#fde68a', 'stroke-opacity': '0.65', 'stroke-width': '1.4' }));
+      const c = svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1), fill: st === 1 ? col : '#0c0e12', 'fill-opacity': st === 1 ? String(0.35 + (en / 255) * 0.65) : '1', stroke: col, 'stroke-width': st === 1 ? '1.1' : '1.4', style: 'cursor:pointer' });
+      c.onclick = () => { $('nodeInfo').textContent = 'Узел #' + id + (id >= 64 ? ' (новый)' : '') + ' · ' + B_CENTER[bid & 3][2] + ' · клан #' + lin + ' · g' + gen + ' · E=' + en + ' · C=' + comp + (st === 1 ? ' · акт' : ' · спит') + (scoutSet.has(id) ? ' · разведчик' : ''); };
       svg.appendChild(c);
-      if (scoutSet.has(id)) {
-        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: '2.1', fill: '#ffffff', 'pointer-events': 'none' }));
-      }
+      if (scoutSet.has(id)) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: '2.0', fill: '#ffffff', 'pointer-events': 'none' }));
     });
   }
-
-  function renderSparklines(metrics) {
-    const box = $('sparks');
-    box.textContent = '';
-    const rows = (metrics || []).slice().reverse();
+  function renderSparklines(metrics, popMax) {
+    const box = $('sparks'); box.textContent = '';
+    const rows = (metrics || []).slice().reverse().map((r) => Object.assign({}, r, { pop_total: Number(r.active_nodes || 0) + Number(r.dormant_nodes || 0) }));
     if (!rows.length) return;
+    const maxPop = Math.max(popMax || 128, ...rows.map((r) => r.pop_total));
     const defs = [
+      { title: 'Популяция', key: 'pop_total', max: maxPop, col: '#a78bfa', fmt: (v) => String(v) },
       { title: 'Энергия (ср.)', key: 'avg_energy', max: 255, col: '#3ecf8e', fmt: (v) => Number(v).toFixed(1) },
-      { title: 'Активные узлы', key: 'active_nodes', max: 64, col: '#5b9dff', fmt: (v) => String(v) },
+      { title: 'Активные узлы', key: 'active_nodes', max: maxPop, col: '#5b9dff', fmt: (v) => String(v) },
       { title: 'Скука (ср.)', key: 'avg_monotony', max: 255, col: '#f5a524', fmt: (v) => Number(v).toFixed(0) }
     ];
     defs.forEach((d) => {
-      const card = document.createElement('div');
-      card.className = 'stat inner';
+      const card = document.createElement('div'); card.className = 'stat inner';
       const last = rows[rows.length - 1][d.key];
       const top = document.createElement('div'); top.className = 'itemTop';
       const k = document.createElement('div'); k.className = 'k'; k.textContent = d.title;
       const v = document.createElement('div'); v.style.fontWeight = '700'; v.style.color = d.col; v.textContent = d.fmt(last);
       top.appendChild(k); top.appendChild(v); card.appendChild(top);
       const svg = svgEl('svg', { viewBox: '0 0 200 44', style: 'width:100%;height:44px;margin-top:6px' });
-      const pts = rows.map((r, i) => {
-        const x = rows.length === 1 ? 100 : (i / (rows.length - 1)) * 196 + 2;
-        const val = Math.max(0, Math.min(d.max, Number(r[d.key] || 0)));
-        const y = 40 - (val / d.max) * 36;
-        return x.toFixed(1) + ',' + y.toFixed(1);
-      }).join(' ');
+      const pts = rows.map((r, i) => { const x = rows.length === 1 ? 100 : (i / (rows.length - 1)) * 196 + 2; const val = Math.max(0, Math.min(d.max, Number(r[d.key] || 0))); const y = 40 - (val / d.max) * 36; return x.toFixed(1) + ',' + y.toFixed(1); }).join(' ');
       svg.appendChild(svgEl('polyline', { fill: 'none', stroke: d.col, 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', points: pts }));
-      card.appendChild(svg);
-      box.appendChild(card);
+      card.appendChild(svg); box.appendChild(card);
     });
   }
-
   function renderBiomes(list) {
-    const g = $('biomesGrid');
-    g.textContent = '';
+    const g = $('biomesGrid'); g.textContent = '';
     (list || []).forEach((b) => {
-      const box = document.createElement('div');
-      box.className = 'stat inner';
+      const box = document.createElement('div'); box.className = 'stat inner';
       const k = document.createElement('div'); k.className = 'k'; k.textContent = b.label;
       const v = document.createElement('div'); v.className = 'v'; v.textContent = b.active + '/' + b.total;
       const s = document.createElement('div'); s.className = 's'; s.textContent = 'E=' + b.avg_energy + ' · ск=' + b.avg_mono + ' · плод=' + (b.fertility ?? 1);
-      box.appendChild(k); box.appendChild(v); box.appendChild(s);
-      g.appendChild(box);
+      box.appendChild(k); box.appendChild(v); box.appendChild(s); g.appendChild(box);
     });
   }
-
   function renderClans(clans) {
-    const box = $('clansList');
-    box.textContent = '';
+    const box = $('clansList'); box.textContent = '';
     (clans || []).forEach((c) => {
       const item = document.createElement('div'); item.className = 'item';
       const top = document.createElement('div'); top.className = 'itemTop';
@@ -348,25 +290,16 @@ export function renderDashboard(): string {
       const right = document.createElement('div'); right.className = 'meta'; right.style.margin = '0';
       const bg = document.createElement('span'); bg.className = 'badge'; bg.textContent = 'g' + c.max_gen;
       const bf = document.createElement('span'); bf.className = 'badge'; bf.textContent = 'fit ' + (c.avg_fit ?? 0);
-      right.appendChild(bg); right.appendChild(bf);
-      top.appendChild(left); top.appendChild(right);
+      right.appendChild(bg); right.appendChild(bf); top.appendChild(left); top.appendChild(right);
       const sub = document.createElement('div'); sub.className = 'itemSub';
       const code = document.createElement('code'); code.textContent = c.genome || '—';
-      const tr = document.createTextNode('  ·  ' + (c.traits || '—'));
-      sub.appendChild(code); sub.appendChild(tr);
-      item.appendChild(top); item.appendChild(sub);
-      box.appendChild(item);
+      sub.appendChild(code); sub.appendChild(document.createTextNode('  ·  ' + (c.traits || '—')));
+      item.appendChild(top); item.appendChild(sub); box.appendChild(item);
     });
   }
-
   function renderProbes(list) {
-    const box = $('probesList');
-    box.textContent = '';
-    if (!list.length) {
-      const d = document.createElement('div'); d.className = 'sub'; d.style.margin = '0';
-      d.textContent = 'Цели не заданы — нажми «Демо-цели» или добавь свой URL.';
-      box.appendChild(d); return;
-    }
+    const box = $('probesList'); box.textContent = '';
+    if (!list.length) { const d = document.createElement('div'); d.className = 'sub'; d.style.margin = '0'; d.textContent = 'Цели не заданы — нажми «Демо-цели» или добавь свой URL.'; box.appendChild(d); return; }
     list.forEach((p) => {
       const item = document.createElement('div'); item.className = 'item';
       const top = document.createElement('div'); top.className = 'itemTop';
@@ -377,136 +310,66 @@ export function renderDashboard(): string {
       st.textContent = p.checked_ts ? ((p.last_status || 'ERR') + ' · ' + p.last_ms + 'мс') : 'ожидает';
       const del = document.createElement('button'); del.textContent = '×'; del.className = 'sm';
       del.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
-      right.appendChild(st); right.appendChild(del);
-      top.appendChild(left); top.appendChild(right);
-      const sub = document.createElement('div'); sub.className = 'itemSub';
-      sub.textContent = 'разведчик #' + p.scout_node + ' · ' + fmtTime(p.checked_ts);
-      item.appendChild(top); item.appendChild(sub);
-      box.appendChild(item);
+      right.appendChild(st); right.appendChild(del); top.appendChild(left); top.appendChild(right);
+      const sub = document.createElement('div'); sub.className = 'itemSub'; sub.textContent = 'разведчик #' + p.scout_node + ' · ' + fmtTime(p.checked_ts);
+      item.appendChild(top); item.appendChild(sub); box.appendChild(item);
     });
   }
-
   function renderStatus(d) {
-    const st = d.state || {};
-    const nd = d.nodes || {};
-    const clans = d.clans || [];
-    const m = (d.recent_metrics || [])[0] || {};
-    const q = d.ai_quota_today || { neurons_used: 0, exhausted: 0 };
-    $('sTick').textContent = st.tick_seq ?? 0;
+    const st = d.state || {}; const nd = d.nodes || {}; const clans = d.clans || []; const pop = d.population || { count: nd.nodes_count || 64, min: 64, max: 128, d1_writes_today: 0, d1_soft_limit: 72000 };
+    const m = (d.recent_metrics || [])[0] || {}; const q = d.ai_quota_today || { neurons_used: 0, exhausted: 0 };
+    $('sPop').textContent = String(pop.count);
+    $('sPopSub').textContent = 'лимит ' + pop.min + '..' + pop.max;
     $('sNodes').textContent = (m.active_nodes ?? '—') + ' / ' + (m.dormant_nodes ?? '—');
+    $('sTick').textContent = 'тактов: ' + (st.tick_seq ?? 0);
     $('sGen').textContent = 'g' + (nd.max_gen ?? 1) + ' / ' + clans.length + '+';
     $('sEn').textContent = (m.avg_energy != null ? Number(m.avg_energy).toFixed(1) : '—') + ' / ' + (m.avg_monotony != null ? Number(m.avg_monotony).toFixed(0) : '—');
-    $('sDiv').textContent = st.diversity_ema != null ? Number(st.diversity_ema).toFixed(2) : '—';
+    $('sDiv').textContent = 'диверс: ' + (st.diversity_ema != null ? Number(st.diversity_ema).toFixed(2) : '—');
+    const d1u = Number(pop.d1_writes_today || 0); const d1l = Number(pop.d1_soft_limit || 72000); const d1pct = Math.min(100, (d1u / Math.max(1, d1l)) * 100);
+    $('sD1').textContent = fmtK(d1u) + ' / ' + fmtK(d1l);
+    $('d1Bar').style.width = d1pct + '%'; $('d1Bar').style.background = d1pct > 85 ? 'var(--err)' : d1pct > 65 ? 'var(--warn)' : 'var(--ok)';
     const used = Number(q.neurons_used || 0);
     $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
     $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
-
     renderModelSelector(d.chronicler_model || '', d.chronicler_models || []);
     renderMap(d.map, d.probes || []);
-    renderSparklines(d.recent_metrics || []);
-    renderBiomes(d.biomes || []);
-    renderClans(clans);
-    renderProbes(d.probes || []);
-
-    const tbody = $('tbl');
-    tbody.textContent = '';
+    renderSparklines(d.recent_metrics || [], pop.max);
+    renderBiomes(d.biomes || []); renderClans(clans); renderProbes(d.probes || []);
+    const tbody = $('tbl'); tbody.textContent = '';
     (d.recent_metrics || []).forEach((r) => {
-      let evo = {};
-      try { evo = (JSON.parse(r.ch_hist_json || '{}') || {}).evo || {}; } catch {}
+      let evo = {}; try { evo = (JSON.parse(r.ch_hist_json || '{}') || {}).evo || {}; } catch {}
       const tr = document.createElement('tr');
-      const cells = [
-        fmtTime(r.bucket_ts),
-        r.active_nodes + '/' + r.dormant_nodes,
-        Number(r.avg_energy).toFixed(1),
-        Number(r.avg_monotony).toFixed(0),
-        Number(r.diversity).toFixed(2),
-        r.bypass_ok + '/' + r.bypass_try,
-        String(r.drer_emitted),
-        (evo.rebirths ?? 0) + '/g' + (evo.max_gen ?? 1)
-      ];
-      cells.forEach((txt) => {
-        const td = document.createElement('td');
-        td.textContent = txt;
-        tr.appendChild(td);
-      });
+      [fmtTime(r.bucket_ts), r.active_nodes + '/' + r.dormant_nodes, Number(r.avg_energy).toFixed(1), Number(r.avg_monotony).toFixed(0), Number(r.diversity).toFixed(2), r.bypass_ok + '/' + r.bypass_try, '+' + (evo.born ?? 0) + '/-' + (evo.culled ?? 0), 'g' + (evo.max_gen ?? 1)].forEach((txt) => { const td = document.createElement('td'); td.textContent = txt; tr.appendChild(td); });
       tbody.appendChild(tr);
     });
   }
-
   function renderChronicles(d) {
-    const box = $('chrons');
-    const list = d.chronicles || [];
-    box.textContent = '';
-    if (!list.length) {
-      box.textContent = 'Глав пока нет. Нажми «Написать главу».';
-      return;
-    }
+    const box = $('chrons'); const list = d.chronicles || []; box.textContent = '';
+    if (!list.length) { box.textContent = 'Глав пока нет. Нажми «Написать главу».'; return; }
     list.forEach((c) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'chron';
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      const b = document.createElement('span');
-      b.className = 'badge';
-      b.textContent = c.mood;
-      meta.appendChild(b);
+      const wrap = document.createElement('div'); wrap.className = 'chron';
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const b = document.createElement('span'); b.className = 'badge'; b.textContent = c.mood; meta.appendChild(b);
       const shortModel = String(c.model || '').split('/').pop() || 'ai';
-      const info = document.createElement('span');
-      info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ' + shortModel + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
+      const info = document.createElement('span'); info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ' + shortModel + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
       meta.appendChild(info);
-      const body = document.createElement('div');
-      body.className = 'body';
-      body.textContent = c.body;
-      wrap.appendChild(meta);
-      wrap.appendChild(body);
-      box.appendChild(wrap);
+      const body = document.createElement('div'); body.className = 'body'; body.textContent = c.body;
+      wrap.appendChild(meta); wrap.appendChild(body); box.appendChild(wrap);
     });
   }
-
   async function refreshAll() {
     const [st, ch] = await Promise.all([api('/status'), api('/chronicles')]);
-    renderStatus(st);
-    renderChronicles(ch);
-    $('panel').classList.remove('hide');
-    $('btnClear').classList.remove('hide');
-    setMsg('Подключено.', 'ok');
+    renderStatus(st); renderChronicles(ch);
+    $('panel').classList.remove('hide'); $('btnClear').classList.remove('hide'); setMsg('Подключено.', 'ok');
   }
-
   async function runAction(label, path, method, body) {
-    setBusy(true);
-    $('out').textContent = label + '...';
-    try {
-      const res = await api(path, method, body);
-      $('out').textContent = res.text ? res.text + String.fromCharCode(10, 10) + JSON.stringify(res, null, 2) : JSON.stringify(res, null, 2);
-      await refreshAll();
-    } catch (e) {
-      $('out').textContent = String(e.message || e);
-      setMsg(String(e.message || e), 'err');
-    } finally {
-      setBusy(false);
-    }
+    setBusy(true); $('out').textContent = label + '...';
+    try { const res = await api(path, method, body); $('out').textContent = res.text ? res.text + String.fromCharCode(10, 10) + JSON.stringify(res, null, 2) : JSON.stringify(res, null, 2); await refreshAll(); }
+    catch (e) { $('out').textContent = String(e.message || e); setMsg(String(e.message || e), 'err'); }
+    finally { setBusy(false); }
   }
-
-  $('btnLogin').onclick = async () => {
-    token = $('tok').value.trim();
-    if (!token) return setMsg('Введи токен.', 'warn');
-    localStorage.setItem(KEY, token);
-    try {
-      await refreshAll();
-    } catch (e) {
-      setMsg(String(e.message || e), 'err');
-    }
-  };
-
-  $('btnClear').onclick = () => {
-    localStorage.removeItem(KEY);
-    token = '';
-    $('tok').value = '';
-    $('panel').classList.add('hide');
-    $('btnClear').classList.add('hide');
-    setMsg('Токен удалён из браузера.', '');
-  };
-
+  $('btnLogin').onclick = async () => { token = $('tok').value.trim(); if (!token) return setMsg('Введи токен.', 'warn'); localStorage.setItem(KEY, token); try { await refreshAll(); } catch (e) { setMsg(String(e.message || e), 'err'); } };
+  $('btnClear').onclick = () => { localStorage.removeItem(KEY); token = ''; $('tok').value = ''; $('panel').classList.add('hide'); $('btnClear').classList.add('hide'); setMsg('Токен удалён из браузера.', ''); };
   $('btnRefresh').onclick = () => runAction('Обновление', '/status', 'GET');
   $('btnTick').onclick = () => runAction('Запуск такта', '/tick', 'POST');
   $('btnChron').onclick = () => runAction('Генерация главы', '/chronicle', 'POST');
@@ -514,17 +377,8 @@ export function renderDashboard(): string {
   $('btnTg').onclick = () => runAction('Подключение TG-бота', '/tg/setup', 'POST');
   $('btnSaveModel').onclick = () => runAction('Сохранение модели', '/chronicle/model', 'POST', { model: $('chronModel').value });
   $('btnProbeSeed').onclick = () => runAction('Загрузка демо-целей', '/probes/seed', 'POST');
-  $('btnProbeAdd').onclick = () => {
-    const ch = Number($('pCh').value);
-    const scout = Number($('pScout').value || ((ch * 4) % 64));
-    const url = $('pUrl').value.trim();
-    runAction('Сохранение пробы ch=' + ch, '/probes', 'POST', { ch, scout_node: scout, url });
-  };
-
-  if (token) {
-    $('tok').value = token;
-    refreshAll().catch((e) => setMsg(String(e.message || e), 'err'));
-  }
+  $('btnProbeAdd').onclick = () => { const ch = Number($('pCh').value); const scout = Number($('pScout').value || ((ch * 4) % 64)); const url = $('pUrl').value.trim(); runAction('Сохранение пробы ch=' + ch, '/probes', 'POST', { ch, scout_node: scout, url }); };
+  if (token) { $('tok').value = token; refreshAll().catch((e) => setMsg(String(e.message || e), 'err')); }
 </script>
 </body>
 </html>`;
