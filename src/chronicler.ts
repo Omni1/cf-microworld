@@ -5,12 +5,13 @@ import { broadcastChapterToTg } from './tg-bot';
 import { describeGenome } from './genome';
 
 export const CHRONICLER_MODELS: Array<{ id: string; label: string }> = [
-  { id: '@cf/google/gemma-3-12b-it', label: 'Gemma 3 12B (чистый русский)' },
-  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B (самая умная)' },
+  { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B (лучший русский)' },
   { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Llama 3.3 70B Fast' },
   { id: '@cf/zai-org/glm-4.7-flash', label: 'GLM 4.7 Flash (быстрая)' },
   { id: '@cf/meta/llama-3.1-8b-instruct-fast', label: 'Llama 3.1 8B (лёгкая)' },
 ];
+
+const DEFAULT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
 export interface ChroniclerEnv {
   DB: D1Database;
@@ -52,9 +53,10 @@ const LENSES = [
 
 export function resolveChroniclerModel(state: EnvStateWithChron | null | undefined, envModel?: string): string {
   const saved = typeof state?.chron_model === 'string' ? state.chron_model.trim() : '';
-  if (saved) return saved;
+  if (saved && saved !== '@cf/google/gemma-3-12b-it') return saved;
   const fromEnv = typeof envModel === 'string' ? envModel.trim() : '';
-  return fromEnv || '@cf/google/gemma-3-12b-it';
+  if (fromEnv && fromEnv !== '@cf/google/gemma-3-12b-it') return fromEnv;
+  return DEFAULT_MODEL;
 }
 
 function utcDay(nowSec: number): string {
@@ -64,6 +66,11 @@ function utcDay(nowSec: number): string {
 function num(v: string | undefined, fallback: number): number {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function isReasoningModel(model: string): boolean {
+  const m = model.toLowerCase();
+  return m.includes('gemma-4') || m.includes('glm-4') || m.includes('glm-5') || m.includes('qwen3') || m.includes('gpt-oss');
 }
 
 function deriveMood(stats: {
@@ -114,21 +121,28 @@ function detectTrigger(
   return null;
 }
 
-function extractAiText(raw: unknown): { text: string; totalTokens: number } {
-  if (!raw || typeof raw !== 'object') return { text: '', totalTokens: 0 };
+function extractAiText(raw: unknown): { text: string; totalTokens: number; finishReason: string } {
+  if (!raw || typeof raw !== 'object') return { text: '', totalTokens: 0, finishReason: 'invalid_shape' };
   const obj = raw as {
     response?: unknown;
-    choices?: Array<{ message?: { content?: unknown } }>;
+    choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown } }>;
     usage?: { total_tokens?: unknown };
   };
-  const text =
-    typeof obj.response === 'string'
-      ? obj.response.trim()
-      : typeof obj.choices?.[0]?.message?.content === 'string'
-      ? obj.choices[0].message.content.trim()
-      : '';
+  const content = obj.choices?.[0]?.message?.content;
+  let text = '';
+  if (typeof obj.response === 'string' && obj.response.trim()) {
+    text = obj.response.trim();
+  } else if (typeof content === 'string' && content.trim()) {
+    text = content.trim();
+  } else if (Array.isArray(content)) {
+    text = content
+      .map((part) => (typeof part === 'string' ? part : String((part as { text?: unknown })?.text ?? '')))
+      .join('')
+      .trim();
+  }
   const totalTokens = Number(obj.usage?.total_tokens ?? 0) || 0;
-  return { text, totalTokens };
+  const finishReason = String(obj.choices?.[0]?.finish_reason ?? '');
+  return { text, totalTokens, finishReason };
 }
 
 export async function maybeRunChronicler(
@@ -253,18 +267,35 @@ export async function maybeRunChronicler(
     '4. Раскрой один фокус (ориентир: ' + lens + ') в 2–3 коротких абзаца (110–190 слов). Без списков и заголовков.',
   ].join(String.fromCharCode(10));
   const userPrompt = 'Фактический срез событий:' + String.fromCharCode(10) + JSON.stringify(dossier);
+  const messages = [{ role: 'system', content: sysPrompt }, { role: 'user', content: userPrompt }];
 
   let text = '';
+  let finishReason = '';
   let neuronsEst = estCost;
   try {
     const aiClient = env.AI as unknown as { run(m: string, input: Record<string, unknown>): Promise<unknown> };
-    const raw = await aiClient.run(model, {
-      messages: [{ role: 'system', content: sysPrompt }, { role: 'user', content: userPrompt }],
-      max_tokens: 420,
-      temperature: 0.9,
-    });
+    const payload: Record<string, unknown> = {
+      messages,
+      max_tokens: isReasoningModel(model) ? 900 : 480,
+      temperature: 0.85,
+    };
+    if (isReasoningModel(model)) {
+      payload.chat_template_kwargs = { enable_thinking: false };
+    }
+    let raw: unknown;
+    try {
+      raw = await aiClient.run(model, payload);
+    } catch (firstErr) {
+      if (payload.chat_template_kwargs) {
+        delete payload.chat_template_kwargs;
+        raw = await aiClient.run(model, payload);
+      } else {
+        throw firstErr;
+      }
+    }
     const parsed = extractAiText(raw);
     text = parsed.text;
+    finishReason = parsed.finishReason;
     neuronsEst = parsed.totalTokens > 0
       ? Math.max(40, Math.round(parsed.totalTokens * 0.08))
       : Math.max(60, Math.round(((sysPrompt.length + userPrompt.length + text.length) / 4) * 0.08));
@@ -276,10 +307,10 @@ export async function maybeRunChronicler(
       ).bind(day, dailyLimit, nowSec).run();
       return { skipped: true, reason: 'ai_error_4006_exhausted', day };
     }
-    return { skipped: true, reason: 'ai_call_failed', model, error: msg.slice(0, 160) };
+    return { skipped: true, reason: 'ai_call_failed', model, error: msg.slice(0, 180) };
   }
 
-  if (!text) return { skipped: true, reason: 'empty_ai_response', model };
+  if (!text) return { skipped: true, reason: 'empty_ai_response', model, finish_reason: finishReason };
 
   const tickTo = state.tick_seq;
   const tickFrom = Math.max(0, tickTo - stats.ticks);
