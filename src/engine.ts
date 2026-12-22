@@ -256,7 +256,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
     const uniqueOut = new Set<number>(); let outCount = 0;
     const biomeFert = computeBiomeFertility(nodes);
 
-    // Propagate DRER pulses
     if (activePulses.length > 0) {
       const nextP: PulseRow[] = [];
       for (const pl of activePulses) {
@@ -325,7 +324,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
       const { isNovel, errStreak, repeatStreak } = SensorModule.updateMonotony(node, inPkt);
       const inp = inPkt !== 0 ? unpack3(inPkt) : null;
 
-      // Recurrent Brain Forward Pass: [acceptDrive, honestyDrive, predDrive, bypassDrive]
       const [acceptD, honestyD, predD, bypassD] = brainForward(
         wBrain, hState,
         inp ? (inp.val - 128) / 128 : 0,
@@ -337,7 +335,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
       let energyDelta = -(biome.upkeep + Math.floor(node.complexity / 3) + (gene.valShift > 18 ? 1 : 0) + (fert <= 0.85 ? 1 : 0)) + (fert >= 1.15 ? 1 : 0);
       let predErr = 0;
 
-      // Predictive coding reward: did this node predict incoming val correctly?
       if (inp) {
         predErr = Math.abs(inp.val - Number(node.pred_val ?? 128));
         metrics.pred_tries += 1; node.pred_tries = (node.pred_tries ?? 0) + 1;
@@ -347,7 +344,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
       }
       node.pred_val = clamp(Math.round((predD + 1) * 127.5), 0, 255);
 
-      // Deception detection arms race
       if (mail && mail.lied && mail.fromId >= 0) {
         const liar = nodesById.get(mail.fromId);
         const caught = predErr >= 42 || errStreak >= 1 || (honestyD > 0.2 && gene.coop <= 9);
@@ -379,7 +375,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
           let outFlags = (inp.flags & (FL.OK | FL.NOVEL)) | (isNovel ? FL.NOVEL : 0);
           let outVal = clamp(Math.floor(inp.val * 0.82 + node.complexity * 4 + gene.valShift), 1, 255);
           if (honestyD < -0.42 && gene.coop <= 9) {
-            // Deceiver spoofs OK + inflated signal
             outLied = true; outFlags |= FL.OK; outVal = clamp(outVal + 40, 1, 255); mappedOp = OP.VOTE;
           } else if ((gene.flagBias & 1) !== 0 && mappedOp === OP.ERR) outFlags |= FL.URGENT;
           if (mappedOp === OP.ACK || mappedOp === OP.VOTE) outFlags |= FL.OK;
@@ -502,7 +497,6 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
     }
   }
 
-  // Remove edges pointing to culled nodes (keeps world_snap lean)
   if (culledIds.length > 0) {
     const cs = new Set(culledIds);
     for (let i = edges.length - 1; i >= 0; i--) { if (cs.has(edges[i].src_id) || cs.has(edges[i].dst_id)) edges.splice(i, 1); }
