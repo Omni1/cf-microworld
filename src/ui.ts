@@ -15,7 +15,7 @@ export function renderDashboard(): string {
     .sub{color:var(--mut);font-size:13px;margin-bottom:14px}
     .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
     .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-    input{flex:1;min-width:150px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
+    input,select{flex:1;min-width:150px;background:#0c0e12;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font:inherit}
     input.sm{flex:0 0 82px;min-width:72px}
     button{background:#222836;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}
     button:hover{border-color:var(--acc)}
@@ -60,7 +60,7 @@ export function renderDashboard(): string {
 <body>
 <div class="wrap">
   <h1>cf-microworld v4</h1>
-  <div class="sub">Память mem4 · плодородие биомов · карта 64 узлов · автосмена разведчиков</div>
+  <div class="sub">Память mem4 · плодородие биомов · карта 64 узлов · выбор модели Летописца</div>
 
   <div class="card">
     <div class="row">
@@ -147,6 +147,11 @@ export function renderDashboard(): string {
 
     <div class="card">
       <h2>Архив Летописца</h2>
+      <div class="row" style="margin-bottom:6px">
+        <select id="chronModel"></select>
+        <button id="btnSaveModel">Сохранить модель</button>
+      </div>
+      <div class="sub" style="margin:0 0 12px">Активна: <code id="activeModel">—</code></div>
       <div id="chrons" class="sub" style="margin:0">Глав пока нет.</div>
     </div>
   </div>
@@ -199,9 +204,26 @@ export function renderDashboard(): string {
   }
 
   function setBusy(flag) {
-    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed'].forEach((id) => {
+    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed', 'btnSaveModel'].forEach((id) => {
       $(id).disabled = flag;
     });
+  }
+
+  function renderModelSelector(active, models) {
+    const sel = $('chronModel');
+    sel.textContent = '';
+    const list = Array.isArray(models) ? models.slice() : [];
+    if (active && !list.some((m) => m.id === active)) {
+      list.unshift({ id: active, label: active + ' (текущая)' });
+    }
+    list.forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label || m.id;
+      sel.appendChild(opt);
+    });
+    if (active) sel.value = active;
+    $('activeModel').textContent = active || '—';
   }
 
   function renderMap(map, probes) {
@@ -379,6 +401,7 @@ export function renderDashboard(): string {
     $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
     $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
 
+    renderModelSelector(d.chronicler_model || '', d.chronicler_models || []);
     renderMap(d.map, d.probes || []);
     renderSparklines(d.recent_metrics || []);
     renderBiomes(d.biomes || []);
@@ -427,8 +450,9 @@ export function renderDashboard(): string {
       b.className = 'badge';
       b.textContent = c.mood;
       meta.appendChild(b);
+      const shortModel = String(c.model || '').split('/').pop() || 'ai';
       const info = document.createElement('span');
-      info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
+      info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ' + shortModel + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
       meta.appendChild(info);
       const body = document.createElement('div');
       body.className = 'body';
@@ -488,6 +512,7 @@ export function renderDashboard(): string {
   $('btnChron').onclick = () => runAction('Генерация главы', '/chronicle', 'POST');
   $('btnReport').onclick = () => runAction('Сбор отчёта', '/report', 'POST');
   $('btnTg').onclick = () => runAction('Подключение TG-бота', '/tg/setup', 'POST');
+  $('btnSaveModel').onclick = () => runAction('Сохранение модели', '/chronicle/model', 'POST', { model: $('chronModel').value });
   $('btnProbeSeed').onclick = () => runAction('Загрузка демо-целей', '/probes/seed', 'POST');
   $('btnProbeAdd').onclick = () => {
     const ch = Number($('pCh').value);
