@@ -4,7 +4,7 @@ export function renderDashboard(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>cf-microworld v5</title>
+  <title>cf-microworld v6</title>
   <style>
     :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--sub:#11141a;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
     *{box-sizing:border-box}
@@ -59,8 +59,8 @@ export function renderDashboard(): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>cf-microworld v5</h1>
-  <div class="sub">Саморегуляция популяции (64..128) · термостат D1 · память mem4 · биомы</div>
+  <h1>cf-microworld v6</h1>
+  <div class="sub">Нейросети 4→4→4 · снапшот (1 строка D1) · прогнозы · обман/детекторы</div>
 
   <div class="card">
     <div class="row">
@@ -81,7 +81,7 @@ export function renderDashboard(): string {
     </div>
 
     <div class="grid">
-      <div class="stat"><div class="k">Популяция</div><div class="v" id="sPop">—</div><div class="s" id="sPopSub">64..128</div></div>
+      <div class="stat"><div class="k">Популяция</div><div class="v" id="sPop">—</div><div class="s" id="sPopSub">64..256</div></div>
       <div class="stat"><div class="k">Узлы (акт / спят)</div><div class="v" id="sNodes">—</div><div class="s" id="sTick">—</div></div>
       <div class="stat"><div class="k">Поколение / Кланы</div><div class="v" id="sGen">—</div></div>
       <div class="stat"><div class="k">Энергия / Скука</div><div class="v" id="sEn">—</div><div class="s" id="sDiv">—</div></div>
@@ -90,16 +90,21 @@ export function renderDashboard(): string {
     </div>
 
     <div class="card">
+      <h2>Нейросеть, прогнозы и обман</h2>
+      <div class="grid" style="margin-bottom:0" id="neuralGrid"></div>
+    </div>
+
+    <div class="card">
       <h2 id="mapTitle">Карта роя (4 биома)</h2>
       <div class="mapwrap">
         <svg id="ecoMap" class="map" viewBox="0 0 420 420"></svg>
         <div class="legend">
-          <span>Цвет = клан (hue)</span>
-          <span>Размер = сложность</span>
+          <span>Цвет = клан</span>
+          <span>Красное кольцо = обманщик</span>
           <span>Пунктир = bypass</span>
           <span>Белая точка = разведчик</span>
         </div>
-        <div id="nodeInfo" class="nodeinfo">Нажми на любой узел, чтобы посмотреть его данные.</div>
+        <div id="nodeInfo" class="nodeinfo">Нажми на любой узел, чтобы посмотреть его данные и роль мозга.</div>
       </div>
     </div>
 
@@ -122,7 +127,7 @@ export function renderDashboard(): string {
       <h2>Внешние пробы (Сборщик полезностей)</h2>
       <div class="row" style="margin-bottom:10px">
         <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch">
-        <input id="pScout" class="sm" type="number" min="0" max="191" placeholder="узел">
+        <input id="pScout" class="sm" type="number" min="0" max="511" placeholder="узел">
         <input id="pUrl" type="url" placeholder="https://status.epicgames.com/api/v2/summary.json">
         <button id="btnProbeAdd">Сохранить</button>
         <button id="btnProbeSeed">Демо-цели</button>
@@ -139,7 +144,7 @@ export function renderDashboard(): string {
       <h2>Последние бакеты метрик (5 мин)</h2>
       <div style="overflow:auto">
         <table>
-          <thead><tr><th>Время</th><th>Акт/Сп</th><th>Эн.</th><th>Скука</th><th>Див.</th><th>Byp</th><th>+/-</th><th>Ген</th></tr></thead>
+          <thead><tr><th>Время</th><th>Акт/Сп</th><th>Эн.</th><th>Пр%</th><th>Ложь</th><th>+/-</th><th>Ген</th></tr></thead>
           <tbody id="tbl"></tbody>
         </table>
       </div>
@@ -163,41 +168,45 @@ export function renderDashboard(): string {
   const KEY = 'mw_admin_token';
   const HUE_PAL = ['#60a5fa','#34d399','#fbbf24','#f87171','#a78bfa','#22d3ee','#fb923c','#f472b6','#4ade80','#818cf8','#facc15','#e879f9','#2dd4bf','#fda4af','#93c5fd','#a3e635'];
   const B_CENTER = [[110,110,'Оазис','#3ecf8e'],[310,110,'Фронтир','#f5a524'],[110,310,'Архив','#5b9dff'],[310,310,'Шторм','#f472b6']];
+  const ROLE_RU = { altruist: 'альтруист', deceiver: 'обманщик', predictor: 'предиктор', balanced: 'баланс' };
   let token = localStorage.getItem(KEY) || '';
 
-  function svgEl(tag, attrs) {
-    const el = document.createElementNS(NS, tag);
-    for (const k in attrs) el.setAttribute(k, String(attrs[k]));
-    return el;
-  }
+  function svgEl(tag, attrs) { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, String(attrs[k])); return el; }
   function setMsg(text, cls) { const el = $('msg'); el.textContent = text; el.className = 'sub ' + (cls || ''); }
-  function fmtTime(sec) {
-    if (!sec) return '—';
-    return new Date(sec * 1000).toLocaleString('ru-RU', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12: false });
-  }
+  function fmtTime(sec) { return sec ? new Date(sec * 1000).toLocaleString('ru-RU', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12: false }) : '—'; }
   function fmtK(v) { return v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(v); }
-  function fmtUrlShort(raw) {
-    try { const u = new URL(raw); const p = u.pathname === '/' ? '' : (u.pathname.length > 26 ? u.pathname.slice(0, 24) + '…' : u.pathname); return u.hostname + p; } catch { return raw; }
-  }
+  function fmtUrlShort(raw) { try { const u = new URL(raw); const p = u.pathname === '/' ? '' : (u.pathname.length > 26 ? u.pathname.slice(0, 24) + '…' : u.pathname); return u.hostname + p; } catch { return raw; } }
   async function api(path, method, body) {
-    const headers = { Authorization: 'Bearer ' + token };
-    const opts = { method: method || 'GET', headers };
+    const headers = { Authorization: 'Bearer ' + token }; const opts = { method: method || 'GET', headers };
     if (body !== undefined) { headers['content-type'] = 'application/json'; opts.body = JSON.stringify(body); }
-    const r = await fetch(path, opts);
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (data.error || 'ошибка'));
-    return data;
+    const r = await fetch(path, opts); const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (data.error || 'ошибка')); return data;
   }
-  function setBusy(flag) {
-    ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed', 'btnSaveModel'].forEach((id) => { $(id).disabled = flag; });
-  }
+  function setBusy(flag) { ['btnRefresh', 'btnTick', 'btnChron', 'btnReport', 'btnTg', 'btnProbeAdd', 'btnProbeSeed', 'btnSaveModel'].forEach((id) => { $(id).disabled = flag; }); }
   function renderModelSelector(active, models) {
     const sel = $('chronModel'); sel.textContent = '';
     const list = Array.isArray(models) ? models.slice() : [];
     if (active && !list.some((m) => m.id === active)) list.unshift({ id: active, label: active + ' (текущая)' });
     list.forEach((m) => { const opt = document.createElement('option'); opt.value = m.id; opt.textContent = m.label || m.id; sel.appendChild(opt); });
-    if (active) sel.value = active;
-    $('activeModel').textContent = active || '—';
+    if (active) sel.value = active; $('activeModel').textContent = active || '—';
+  }
+  function renderNeural(neu) {
+    const g = $('neuralGrid'); g.textContent = ''; const r = (neu && neu.roles) || {};
+    const tiles = [
+      ['Точность прогноза', (neu?.pred_acc ?? 0) + '%', '#3ecf8e', 'угадывание след. сигнала'],
+      ['Обманы (усп/пойманы)', (neu?.lies_ok ?? 0) + ' / ' + (neu?.lies_caught ?? 0), '#f26d6d', 'за бакет: ' + (neu?.last_lies_ok ?? 0) + '/' + (neu?.last_lies_caught ?? 0)],
+      ['Альтруисты', String(r.altruist ?? 0), '#5b9dff', 'делятся энергией'],
+      ['Предикторы', String(r.predictor ?? 0), '#a78bfa', 'точная модель среды'],
+      ['Обманщики', String(r.deceiver ?? 0), '#f87171', 'подделывают OK'],
+      ['Баланс', String(r.balanced ?? 0), '#8b95a7', 'гибридные стратегии'],
+    ];
+    tiles.forEach((t) => {
+      const box = document.createElement('div'); box.className = 'stat inner';
+      const k = document.createElement('div'); k.className = 'k'; k.textContent = t[0];
+      const v = document.createElement('div'); v.className = 'v'; v.style.color = t[2]; v.textContent = t[1];
+      const s = document.createElement('div'); s.className = 's'; s.textContent = t[3];
+      box.appendChild(k); box.appendChild(v); box.appendChild(s); g.appendChild(box);
+    });
   }
   function renderMap(map, probes) {
     const svg = $('ecoMap'); svg.textContent = '';
@@ -208,62 +217,61 @@ export function renderDashboard(): string {
     pulses.forEach((p) => pulseMap.set(p[0], Math.max(pulseMap.get(p[0]) || 0, Math.abs(p[1]))));
     B_CENTER.forEach((bc) => {
       svg.appendChild(svgEl('circle', { cx: bc[0], cy: bc[1], r: 86, fill: bc[3], 'fill-opacity': '0.05', stroke: bc[3], 'stroke-opacity': '0.28', 'stroke-width': '1' }));
-      const lbl = svgEl('text', { x: bc[0], y: bc[1] - 4, 'text-anchor': 'middle', fill: bc[3], 'font-size': '12', 'font-weight': '700', opacity: '0.85' });
+      const lbl = svgEl('text', { x: bc[0], y: bc[1] - 4, 'text-anchor': 'middle', fill: bc[3], 'font-size': '11', 'font-weight': '700', opacity: '0.85' });
       lbl.textContent = bc[2]; svg.appendChild(lbl);
     });
-    // Dynamic layout: single ring up to 18 nodes/biome, concentric double ring above 18
-    const byBiome = [[], [], [], []];
-    nodes.forEach((n) => byBiome[n[6] & 3].push(n));
+    const byBiome = [[], [], [], []]; nodes.forEach((n) => byBiome[n[6] & 3].push(n));
     const pos = new Map();
     byBiome.forEach((list, bid) => {
-      const bc = B_CENTER[bid];
-      const twoRings = list.length > 18;
-      const outerCount = twoRings ? Math.ceil(list.length * 0.6) : list.length;
-      const innerCount = Math.max(0, list.length - outerCount);
-      list.forEach((n, i) => {
-        const isInner = twoRings && i >= outerCount;
-        const cnt = isInner ? innerCount : outerCount;
-        const idx = isInner ? i - outerCount : i;
-        const rRing = isInner ? 40 : (twoRings ? 69 : 62);
-        const ang = (idx / Math.max(1, cnt)) * Math.PI * 2 - Math.PI / 2;
-        pos.set(n[0], [bc[0] + Math.cos(ang) * rRing, bc[1] + Math.sin(ang) * rRing]);
+      const bc = B_CENTER[bid]; const len = list.length;
+      const rings = len > 42 ? [Math.ceil(len * 0.45), Math.ceil(len * 0.35), len] : len > 18 ? [Math.ceil(len * 0.6), len] : [len];
+      const radii = rings.length === 3 ? [74, 53, 31] : rings.length === 2 ? [69, 41] : [62];
+      let offset = 0;
+      rings.forEach((endIdx, ri) => {
+        const slice = ri === rings.length - 1 ? list.slice(offset) : list.slice(offset, offset + endIdx);
+        offset += slice.length;
+        slice.forEach((n, i) => {
+          const ang = (i / Math.max(1, slice.length)) * Math.PI * 2 - Math.PI / 2;
+          pos.set(n[0], [bc[0] + Math.cos(ang) * radii[ri], bc[1] + Math.sin(ang) * radii[ri]]);
+        });
       });
     });
-    edges.slice(0, 130).forEach((e) => {
-      const a = pos.get(e[0]); const b = pos.get(e[1]); if (!a || !b) return;
-      const isByp = e[2] === 2;
-      svg.appendChild(svgEl('line', { x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1), stroke: isByp ? '#f5a524' : '#5b9dff', 'stroke-opacity': isByp ? '0.45' : '0.15', 'stroke-width': isByp ? '1.3' : '0.8', 'stroke-dasharray': isByp ? '3,3' : 'none' }));
+    edges.slice(0, 140).forEach((e) => {
+      const a = pos.get(e[0]); const b = pos.get(e[1]); if (!a || !b) return; const isByp = e[2] === 2;
+      svg.appendChild(svgEl('line', { x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1), stroke: isByp ? '#f5a524' : '#5b9dff', 'stroke-opacity': isByp ? '0.42' : '0.13', 'stroke-width': isByp ? '1.2' : '0.7', 'stroke-dasharray': isByp ? '3,3' : 'none' }));
     });
     nodes.forEach((n) => {
       const p = pos.get(n[0]); if (!p) return;
-      const id = n[0], st = n[1], en = n[2], comp = n[3], hue = n[4], lin = n[5], bid = n[6], gen = n[7];
+      const id = n[0], st = n[1], en = n[2], comp = n[3], hue = n[4], lin = n[5], bid = n[6], gen = n[7], role = n[8] || 'balanced';
       const col = HUE_PAL[hue & 15] || '#60a5fa';
-      const r = (nodes.length > 90 ? 3.5 : 4.2) + Math.min(7, comp) * 0.45;
-      const amp = pulseMap.get(id) || 0;
-      if (amp > 0) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 4.5).toFixed(1), fill: 'none', stroke: '#fde68a', 'stroke-opacity': '0.65', 'stroke-width': '1.4' }));
-      const c = svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1), fill: st === 1 ? col : '#0c0e12', 'fill-opacity': st === 1 ? String(0.35 + (en / 255) * 0.65) : '1', stroke: col, 'stroke-width': st === 1 ? '1.1' : '1.4', style: 'cursor:pointer' });
-      c.onclick = () => { $('nodeInfo').textContent = 'Узел #' + id + (id >= 64 ? ' (новый)' : '') + ' · ' + B_CENTER[bid & 3][2] + ' · клан #' + lin + ' · g' + gen + ' · E=' + en + ' · C=' + comp + (st === 1 ? ' · акт' : ' · спит') + (scoutSet.has(id) ? ' · разведчик' : ''); };
+      const r = (nodes.length > 140 ? 2.6 : nodes.length > 90 ? 3.3 : 4.1) + Math.min(7, comp) * 0.35;
+      if (pulseMap.get(id) > 0) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 4).toFixed(1), fill: 'none', stroke: '#fde68a', 'stroke-opacity': '0.6', 'stroke-width': '1.2' }));
+      if (role === 'deceiver') svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: (r + 2).toFixed(1), fill: 'none', stroke: '#f87171', 'stroke-opacity': '0.85', 'stroke-width': '1.1', 'stroke-dasharray': '2,2' }));
+      const c = svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1), fill: st === 1 ? col : '#0c0e12', 'fill-opacity': st === 1 ? String(0.35 + (en / 255) * 0.65) : '1', stroke: col, 'stroke-width': '1.0', style: 'cursor:pointer' });
+      c.onclick = () => { $('nodeInfo').textContent = 'Узел #' + id + (id >= 64 ? ' (новый)' : '') + ' · ' + B_CENTER[bid & 3][2] + ' · клан #' + lin + ' · g' + gen + ' · ' + (ROLE_RU[role] || role) + ' · E=' + en + ' · C=' + comp + (st === 1 ? ' · акт' : ' · спит') + (scoutSet.has(id) ? ' · разведчик' : ''); };
       svg.appendChild(c);
-      if (scoutSet.has(id)) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: '2.0', fill: '#ffffff', 'pointer-events': 'none' }));
+      if (scoutSet.has(id)) svg.appendChild(svgEl('circle', { cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: '1.8', fill: '#ffffff', 'pointer-events': 'none' }));
     });
   }
   function renderSparklines(metrics, popMax) {
     const box = $('sparks'); box.textContent = '';
-    const rows = (metrics || []).slice().reverse().map((r) => Object.assign({}, r, { pop_total: Number(r.active_nodes || 0) + Number(r.dormant_nodes || 0) }));
+    const rows = (metrics || []).slice().reverse().map((r) => {
+      let pred = 0; try { pred = Number((JSON.parse(r.ch_hist_json || '{}').neu || {}).pred_acc || 0); } catch {}
+      return Object.assign({}, r, { pop_total: Number(r.active_nodes || 0) + Number(r.dormant_nodes || 0), pred_acc: pred });
+    });
     if (!rows.length) return;
-    const maxPop = Math.max(popMax || 128, ...rows.map((r) => r.pop_total));
+    const maxPop = Math.max(popMax || 256, ...rows.map((r) => r.pop_total));
     const defs = [
       { title: 'Популяция', key: 'pop_total', max: maxPop, col: '#a78bfa', fmt: (v) => String(v) },
       { title: 'Энергия (ср.)', key: 'avg_energy', max: 255, col: '#3ecf8e', fmt: (v) => Number(v).toFixed(1) },
-      { title: 'Активные узлы', key: 'active_nodes', max: maxPop, col: '#5b9dff', fmt: (v) => String(v) },
-      { title: 'Скука (ср.)', key: 'avg_monotony', max: 255, col: '#f5a524', fmt: (v) => Number(v).toFixed(0) }
+      { title: 'Прогноз (%)', key: 'pred_acc', max: 100, col: '#5b9dff', fmt: (v) => Number(v).toFixed(1) + '%' },
+      { title: 'Скука (ср.)', key: 'avg_monotony', max: 255, col: '#f5a524', fmt: (v) => Number(v).toFixed(0) },
     ];
     defs.forEach((d) => {
       const card = document.createElement('div'); card.className = 'stat inner';
-      const last = rows[rows.length - 1][d.key];
       const top = document.createElement('div'); top.className = 'itemTop';
       const k = document.createElement('div'); k.className = 'k'; k.textContent = d.title;
-      const v = document.createElement('div'); v.style.fontWeight = '700'; v.style.color = d.col; v.textContent = d.fmt(last);
+      const v = document.createElement('div'); v.style.fontWeight = '700'; v.style.color = d.col; v.textContent = d.fmt(rows[rows.length - 1][d.key]);
       top.appendChild(k); top.appendChild(v); card.appendChild(top);
       const svg = svgEl('svg', { viewBox: '0 0 200 44', style: 'width:100%;height:44px;margin-top:6px' });
       const pts = rows.map((r, i) => { const x = rows.length === 1 ? 100 : (i / (rows.length - 1)) * 196 + 2; const val = Math.max(0, Math.min(d.max, Number(r[d.key] || 0))); const y = 40 - (val / d.max) * 36; return x.toFixed(1) + ',' + y.toFixed(1); }).join(' ');
@@ -305,41 +313,32 @@ export function renderDashboard(): string {
       const top = document.createElement('div'); top.className = 'itemTop';
       const left = document.createElement('div'); left.style.fontWeight = '600'; left.textContent = 'ch ' + p.ch + ' · ' + fmtUrlShort(p.url);
       const right = document.createElement('div'); right.className = 'row'; right.style.gap = '6px';
-      const st = document.createElement('span');
-      st.className = 'badge ' + (!p.checked_ts ? '' : (p.last_status >= 200 && p.last_status < 300 ? 'ok' : p.last_status === 429 ? 'warn' : 'err'));
+      const st = document.createElement('span'); st.className = 'badge ' + (!p.checked_ts ? '' : (p.last_status >= 200 && p.last_status < 300 ? 'ok' : p.last_status === 429 ? 'warn' : 'err'));
       st.textContent = p.checked_ts ? ((p.last_status || 'ERR') + ' · ' + p.last_ms + 'мс') : 'ожидает';
-      const del = document.createElement('button'); del.textContent = '×'; del.className = 'sm';
-      del.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
+      const del = document.createElement('button'); del.textContent = '×'; del.className = 'sm'; del.onclick = () => runAction('Удаление ch=' + p.ch, '/probes?ch=' + p.ch, 'DELETE');
       right.appendChild(st); right.appendChild(del); top.appendChild(left); top.appendChild(right);
-      const sub = document.createElement('div'); sub.className = 'itemSub'; sub.textContent = 'разведчик #' + p.scout_node + ' · ' + fmtTime(p.checked_ts);
-      item.appendChild(top); item.appendChild(sub); box.appendChild(item);
+      const sub = document.createElement('div'); sub.className = 'itemSub'; sub.textContent = 'разведчик #' + p.scout_node + ' · ' + fmtTime(p.checked_ts); item.appendChild(top); item.appendChild(sub); box.appendChild(item);
     });
   }
   function renderStatus(d) {
-    const st = d.state || {}; const nd = d.nodes || {}; const clans = d.clans || []; const pop = d.population || { count: nd.nodes_count || 64, min: 64, max: 128, d1_writes_today: 0, d1_soft_limit: 72000 };
+    const st = d.state || {}; const nd = d.nodes || {}; const clans = d.clans || [];
+    const pop = d.population || { count: nd.nodes_count || 64, min: 64, max: 256, d1_writes_today: 0, d1_soft_limit: 72000, snap_kb: 0 };
     const m = (d.recent_metrics || [])[0] || {}; const q = d.ai_quota_today || { neurons_used: 0, exhausted: 0 };
-    $('sPop').textContent = String(pop.count);
-    $('sPopSub').textContent = 'лимит ' + pop.min + '..' + pop.max;
-    $('sNodes').textContent = (m.active_nodes ?? '—') + ' / ' + (m.dormant_nodes ?? '—');
-    $('sTick').textContent = 'тактов: ' + (st.tick_seq ?? 0);
+    $('sPop').textContent = String(pop.count); $('sPopSub').textContent = pop.min + '..' + pop.max + (pop.snap_kb ? ' · ' + pop.snap_kb + ' КБ' : '');
+    $('sNodes').textContent = (m.active_nodes ?? '—') + ' / ' + (m.dormant_nodes ?? '—'); $('sTick').textContent = 'тактов: ' + (st.tick_seq ?? 0);
     $('sGen').textContent = 'g' + (nd.max_gen ?? 1) + ' / ' + clans.length + '+';
     $('sEn').textContent = (m.avg_energy != null ? Number(m.avg_energy).toFixed(1) : '—') + ' / ' + (m.avg_monotony != null ? Number(m.avg_monotony).toFixed(0) : '—');
     $('sDiv').textContent = 'диверс: ' + (st.diversity_ema != null ? Number(st.diversity_ema).toFixed(2) : '—');
     const d1u = Number(pop.d1_writes_today || 0); const d1l = Number(pop.d1_soft_limit || 72000); const d1pct = Math.min(100, (d1u / Math.max(1, d1l)) * 100);
-    $('sD1').textContent = fmtK(d1u) + ' / ' + fmtK(d1l);
-    $('d1Bar').style.width = d1pct + '%'; $('d1Bar').style.background = d1pct > 85 ? 'var(--err)' : d1pct > 65 ? 'var(--warn)' : 'var(--ok)';
-    const used = Number(q.neurons_used || 0);
-    $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
-    $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
+    $('sD1').textContent = fmtK(d1u) + ' / ' + fmtK(d1l); $('d1Bar').style.width = d1pct + '%'; $('d1Bar').style.background = d1pct > 85 ? 'var(--err)' : d1pct > 65 ? 'var(--warn)' : 'var(--ok)';
+    const used = Number(q.neurons_used || 0); $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : ''); $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
     renderModelSelector(d.chronicler_model || '', d.chronicler_models || []);
-    renderMap(d.map, d.probes || []);
-    renderSparklines(d.recent_metrics || [], pop.max);
-    renderBiomes(d.biomes || []); renderClans(clans); renderProbes(d.probes || []);
+    renderNeural(d.neural); renderMap(d.map, d.probes || []); renderSparklines(d.recent_metrics || [], pop.max); renderBiomes(d.biomes || []); renderClans(clans); renderProbes(d.probes || []);
     const tbody = $('tbl'); tbody.textContent = '';
     (d.recent_metrics || []).forEach((r) => {
-      let evo = {}; try { evo = (JSON.parse(r.ch_hist_json || '{}') || {}).evo || {}; } catch {}
+      let evo = {}; let neu = {}; try { const p = JSON.parse(r.ch_hist_json || '{}') || {}; evo = p.evo || {}; neu = p.neu || {}; } catch {}
       const tr = document.createElement('tr');
-      [fmtTime(r.bucket_ts), r.active_nodes + '/' + r.dormant_nodes, Number(r.avg_energy).toFixed(1), Number(r.avg_monotony).toFixed(0), Number(r.diversity).toFixed(2), r.bypass_ok + '/' + r.bypass_try, '+' + (evo.born ?? 0) + '/-' + (evo.culled ?? 0), 'g' + (evo.max_gen ?? 1)].forEach((txt) => { const td = document.createElement('td'); td.textContent = txt; tr.appendChild(td); });
+      [fmtTime(r.bucket_ts), r.active_nodes + '/' + r.dormant_nodes, Number(r.avg_energy).toFixed(1), (neu.pred_acc ?? '—') + '%', (neu.lies_ok ?? 0) + '/' + (neu.lies_caught ?? 0), '+' + (evo.born ?? 0) + '/-' + (evo.culled ?? 0), 'g' + (evo.max_gen ?? 1)].forEach((txt) => { const td = document.createElement('td'); td.textContent = txt; tr.appendChild(td); });
       tbody.appendChild(tr);
     });
   }
@@ -347,27 +346,15 @@ export function renderDashboard(): string {
     const box = $('chrons'); const list = d.chronicles || []; box.textContent = '';
     if (!list.length) { box.textContent = 'Глав пока нет. Нажми «Написать главу».'; return; }
     list.forEach((c) => {
-      const wrap = document.createElement('div'); wrap.className = 'chron';
-      const meta = document.createElement('div'); meta.className = 'meta';
+      const wrap = document.createElement('div'); wrap.className = 'chron'; const meta = document.createElement('div'); meta.className = 'meta';
       const b = document.createElement('span'); b.className = 'badge'; b.textContent = c.mood; meta.appendChild(b);
       const shortModel = String(c.model || '').split('/').pop() || 'ai';
       const info = document.createElement('span'); info.textContent = '#' + c.id + ' | ' + fmtTime(c.created_ts) + ' | ' + c.trigger_reason + ' | ' + shortModel + ' | ~' + c.neurons_est + 'n | ticks ' + c.tick_from + '..' + c.tick_to;
-      meta.appendChild(info);
-      const body = document.createElement('div'); body.className = 'body'; body.textContent = c.body;
-      wrap.appendChild(meta); wrap.appendChild(body); box.appendChild(wrap);
+      meta.appendChild(info); const body = document.createElement('div'); body.className = 'body'; body.textContent = c.body; wrap.appendChild(meta); wrap.appendChild(body); box.appendChild(wrap);
     });
   }
-  async function refreshAll() {
-    const [st, ch] = await Promise.all([api('/status'), api('/chronicles')]);
-    renderStatus(st); renderChronicles(ch);
-    $('panel').classList.remove('hide'); $('btnClear').classList.remove('hide'); setMsg('Подключено.', 'ok');
-  }
-  async function runAction(label, path, method, body) {
-    setBusy(true); $('out').textContent = label + '...';
-    try { const res = await api(path, method, body); $('out').textContent = res.text ? res.text + String.fromCharCode(10, 10) + JSON.stringify(res, null, 2) : JSON.stringify(res, null, 2); await refreshAll(); }
-    catch (e) { $('out').textContent = String(e.message || e); setMsg(String(e.message || e), 'err'); }
-    finally { setBusy(false); }
-  }
+  async function refreshAll() { const [st, ch] = await Promise.all([api('/status'), api('/chronicles')]); renderStatus(st); renderChronicles(ch); $('panel').classList.remove('hide'); $('btnClear').classList.remove('hide'); setMsg('Подключено.', 'ok'); }
+  async function runAction(label, path, method, body) { setBusy(true); $('out').textContent = label + '...'; try { const res = await api(path, method, body); $('out').textContent = res.text ? res.text + String.fromCharCode(10, 10) + JSON.stringify(res, null, 2) : JSON.stringify(res, null, 2); await refreshAll(); } catch (e) { $('out').textContent = String(e.message || e); setMsg(String(e.message || e), 'err'); } finally { setBusy(false); } }
   $('btnLogin').onclick = async () => { token = $('tok').value.trim(); if (!token) return setMsg('Введи токен.', 'warn'); localStorage.setItem(KEY, token); try { await refreshAll(); } catch (e) { setMsg(String(e.message || e), 'err'); } };
   $('btnClear').onclick = () => { localStorage.removeItem(KEY); token = ''; $('tok').value = ''; $('panel').classList.add('hide'); $('btnClear').classList.add('hide'); setMsg('Токен удалён из браузера.', ''); };
   $('btnRefresh').onclick = () => runAction('Обновление', '/status', 'GET');

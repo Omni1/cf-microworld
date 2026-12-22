@@ -1,8 +1,9 @@
 import { BIOMES, biomeOf, computeBiomeFertility } from './engine';
-import type { EnvState } from './engine';
+import type { EnvState, NodeRow } from './engine';
 import { sendNotify } from './notify';
 import { broadcastChapterToTg } from './tg-bot';
 import { describeGenome } from './genome';
+import { classifyBrainRole } from './brain';
 
 export const CHRONICLER_MODELS: Array<{ id: string; label: string }> = [
   { id: '@cf/google/gemma-4-26b-a4b-it', label: 'Gemma 4 26B (лучший русский)' },
@@ -37,21 +38,15 @@ export interface EnvStateWithChron extends EnvState {
 }
 
 type MoodKey = 'alarm' | 'stagnant' | 'restless' | 'calm';
-
-interface QuotaRow {
-  day_utc: string;
-  neurons_used: number;
-  calls: number;
-  exhausted: number;
-}
+interface QuotaRow { day_utc: string; neurons_used: number; calls: number; exhausted: number; }
 
 const LENSES = [
-  'соперничество двух кланов и их разные стратегии выживания',
-  'контраст между Оазисом, Фронтиром, Архивом и Штормом (кто теснит соседей, а где свободно)',
-  'расширение или сжатие численности роя относительно предела 64..128 узлов',
-  'влияние внешнего сигнала (Fortnite, Discord, Twitch, Cloudflare) на разведчиков',
-  'рождение нового мутировавшего поколения или неожиданного вида',
-  'тихие внутренние сдвиги доверия, усталости и памяти о недавних ошибках',
+  'борьба честных альтруистов, обманщиков и детекторов лжи в колонии',
+  'соперничество двух кланов и их умение точно предсказывать сигналы',
+  'контраст между Оазисом, Фронтиром, Архивом и Штормом',
+  'расширение или сжатие численности роя в коридоре 64..256 узлов',
+  'влияние реального пинга и сбоев Fortnite, Discord, Twitch и Cloudflare на разведчиков',
+  'рождение нового мутировавшего поколения с более точным прогнозом',
 ];
 
 export function resolveChroniclerModel(state: EnvStateWithChron | null | undefined, envModel?: string): string {
@@ -62,49 +57,38 @@ export function resolveChroniclerModel(state: EnvStateWithChron | null | undefin
   return DEFAULT_MODEL;
 }
 
-function utcDay(nowSec: number): string {
-  return new Date(nowSec * 1000).toISOString().slice(0, 10);
-}
+function utcDay(nowSec: number): string { return new Date(nowSec * 1000).toISOString().slice(0, 10); }
+function num(v: string | undefined, fb: number): number { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : fb; }
+function isReasoningModel(m: string): boolean { const l = m.toLowerCase(); return l.includes('gemma-4') || l.includes('glm-4') || l.includes('glm-5') || l.includes('qwen3') || l.includes('gpt-oss'); }
 
-function num(v: string | undefined, fallback: number): number {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-
-function isReasoningModel(model: string): boolean {
-  const m = model.toLowerCase();
-  return m.includes('gemma-4') || m.includes('glm-4') || m.includes('glm-5') || m.includes('qwen3') || m.includes('gpt-oss');
-}
-
-function deriveMood(stats: { bypassTry: number; bypassOk: number; errRate: number; dormantRatio: number; avgMonotony: number; diversity: number; drerEmitted: number; rebirths: number; speciations: number; probeErrors: number; born: number; culled: number }): { mood: MoodKey; tone: string } {
-  const bypassFailRate = stats.bypassTry > 0 ? (stats.bypassTry - stats.bypassOk) / stats.bypassTry : 0;
-  if (stats.probeErrors >= 2 || stats.culled >= 3 || bypassFailRate >= 0.55 || stats.errRate >= 0.25 || stats.dormantRatio >= 0.25) {
-    return { mood: 'alarm', tone: 'напряжённый, тревожный, с ощущением сбоя и нарастающего давления' };
+function deriveMood(s: { bypassTry: number; bypassOk: number; errRate: number; dormantRatio: number; avgMonotony: number; diversity: number; drerEmitted: number; rebirths: number; speciations: number; probeErrors: number; born: number; culled: number; liesOk: number; liesCaught: number }): { mood: MoodKey; tone: string } {
+  const bf = s.bypassTry > 0 ? (s.bypassTry - s.bypassOk) / s.bypassTry : 0;
+  if (s.probeErrors >= 2 || s.culled >= 3 || s.liesOk >= 6 || bf >= 0.55 || s.errRate >= 0.25 || s.dormantRatio >= 0.25) {
+    return { mood: 'alarm', tone: 'напряжённый, острый, с ощущением скрытой угрозы и охоты на обманщиков' };
   }
-  if (stats.avgMonotony >= 115 || stats.diversity < 0.4) {
-    return { mood: 'stagnant', tone: 'вязкий, сонный, тихий перед переменой' };
-  }
-  if (stats.born >= 2 || stats.rebirths >= 4 || stats.speciations >= 1 || stats.drerEmitted >= 28) {
-    return { mood: 'restless', tone: 'живой, подвижный, с чувством роста, смены эпох и перестройки кланов' };
+  if (s.avgMonotony >= 115 || s.diversity < 0.4) return { mood: 'stagnant', tone: 'вязкий, сонный, тихий перед переменой' };
+  if (s.born >= 2 || s.liesCaught >= 4 || s.rebirths >= 4 || s.speciations >= 1 || s.drerEmitted >= 28) {
+    return { mood: 'restless', tone: 'живой, подвижный, с чувством эволюционной гонки и новых стратегий' };
   }
   return { mood: 'calm', tone: 'сдержанный, ясный, наблюдательный' };
 }
 
-function detectTrigger(nowSec: number, lastChronTs: number, intervalSec: number, minCooldownSec: number, force: boolean, stats: { bypassTry: number; drerEmitted: number; diversity: number; dormantCount: number; rebirths: number; speciations: number; probeErrors: number; born: number; culled: number }): string | null {
+function detectTrigger(nowSec: number, lastChronTs: number, intervalSec: number, minCooldownSec: number, force: boolean, s: { bypassTry: number; drerEmitted: number; diversity: number; dormantCount: number; rebirths: number; speciations: number; probeErrors: number; born: number; culled: number; liesCaught: number; liesOk: number }): string | null {
   if (force) return 'manual';
   const elapsed = nowSec - lastChronTs;
   if (elapsed >= intervalSec) return 'schedule';
   if (elapsed < Math.min(1800, minCooldownSec)) return null;
-  if (stats.probeErrors >= 1) return 'external_outage';
-  if (stats.speciations >= 1) return 'new_clan_born';
-  if (stats.born >= 3) return 'population_boom';
-  if (stats.culled >= 3) return 'population_cull';
+  if (s.probeErrors >= 1) return 'external_outage';
+  if (s.speciations >= 1) return 'new_clan_born';
+  if (s.born >= 3) return 'population_boom';
+  if (s.culled >= 3) return 'population_cull';
+  if (s.liesCaught + s.liesOk >= 10) return 'deception_wave';
   if (elapsed < minCooldownSec) return null;
-  if (stats.rebirths >= 8) return 'generation_shift';
-  if (stats.bypassTry >= 24) return 'bypass_spike';
-  if (stats.drerEmitted >= 45) return 'drer_wave';
-  if (stats.diversity < 0.35) return 'diversity_drop';
-  if (stats.dormantCount >= 14) return 'dormancy_wave';
+  if (s.rebirths >= 8) return 'generation_shift';
+  if (s.bypassTry >= 24) return 'bypass_spike';
+  if (s.drerEmitted >= 45) return 'drer_wave';
+  if (s.diversity < 0.35) return 'diversity_drop';
+  if (s.dormantCount >= 14) return 'dormancy_wave';
   return null;
 }
 
@@ -115,11 +99,11 @@ function extractAiText(raw: unknown): { text: string; totalTokens: number; finis
   let text = '';
   if (typeof obj.response === 'string' && obj.response.trim()) text = obj.response.trim();
   else if (typeof content === 'string' && content.trim()) text = content.trim();
-  else if (Array.isArray(content)) text = content.map((part) => (typeof part === 'string' ? part : String((part as { text?: unknown })?.text ?? ''))).join('').trim();
+  else if (Array.isArray(content)) text = content.map((p) => (typeof p === 'string' ? p : String((p as { text?: unknown })?.text ?? ''))).join('').trim();
   return { text, totalTokens: Number(obj.usage?.total_tokens ?? 0) || 0, finishReason: String(obj.choices?.[0]?.finish_reason ?? '') };
 }
 
-export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWithChron, nowSec: number, force: boolean): Promise<Record<string, unknown>> {
+export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWithChron, nowSec: number, force: boolean, snapNodes?: NodeRow[]): Promise<Record<string, unknown>> {
   if (!force && env.CHRONICLER_ENABLED !== '1') return { skipped: true, reason: 'disabled' };
   if (!env.AI) return { skipped: true, reason: 'ai_binding_missing' };
 
@@ -133,17 +117,12 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
   const lastChronTs = Number(state.last_chron_ts ?? 0);
   const sinceTs = lastChronTs > 0 ? lastChronTs : nowSec - intervalSec;
 
-  const [quotaRes, metricsRes, allNodesRes, weakNodesRes, topNodesRes, clansRes, probesRes, prevChronRes] = await env.DB.batch([
+  const [quotaRes, metricsRes, probesRes, prevChronRes] = await env.DB.batch([
     env.DB.prepare('SELECT day_utc, neurons_used, calls, exhausted FROM ai_quota WHERE day_utc = ?').bind(day),
     env.DB.prepare('SELECT * FROM agg_metrics WHERE bucket_ts >= ? ORDER BY bucket_ts ASC').bind(sinceTs),
-    env.DB.prepare('SELECT id, state, energy FROM nodes LIMIT 200'),
-    env.DB.prepare('SELECT id, gen, lineage_id, state, energy, monotony, fitness FROM nodes WHERE state = 0 OR energy <= 35 ORDER BY state ASC, energy ASC LIMIT 4'),
-    env.DB.prepare('SELECT id, gen, lineage_id, complexity, fitness, genome FROM nodes ORDER BY fitness DESC, complexity DESC LIMIT 4'),
-    env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 5'),
     env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms FROM probe_targets WHERE checked_ts > 0 ORDER BY last_status DESC, last_ms DESC LIMIT 6'),
     env.DB.prepare('SELECT id, mood, trigger_reason FROM chronicles ORDER BY id DESC LIMIT 2'),
   ]);
-
   const quota = (quotaRes.results[0] as QuotaRow | undefined) ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 };
   const budget = Math.max(0, dailyLimit - minReserve);
   if (quota.exhausted === 1) return { skipped: true, reason: 'daily_quota_exhausted', day };
@@ -157,19 +136,19 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
   if (rows.length === 0 && !force) return { skipped: true, reason: 'no_metrics' };
 
   const sum = (k: string) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
-  let rebirths = 0; let speciations = 0; let maxGen = 1; let born = 0; let culled = 0;
+  let rebirths = 0; let speciations = 0; let maxGen = 1; let born = 0; let culled = 0; let liesOk = 0; let liesCaught = 0; let predAcc = 0;
   for (const r of rows) {
     try {
-      const parsed = JSON.parse(String(r.ch_hist_json ?? '{}')) as { evo?: { rebirths?: number; speciations?: number; max_gen?: number; born?: number; culled?: number } };
-      rebirths += Number(parsed.evo?.rebirths ?? 0);
-      speciations += Number(parsed.evo?.speciations ?? 0);
-      born += Number(parsed.evo?.born ?? 0);
-      culled += Number(parsed.evo?.culled ?? 0);
-      maxGen = Math.max(maxGen, Number(parsed.evo?.max_gen ?? 1));
+      const p = JSON.parse(String(r.ch_hist_json ?? '{}')) as { evo?: { rebirths?: number; speciations?: number; max_gen?: number; born?: number; culled?: number }; neu?: { lies_ok?: number; lies_caught?: number; pred_acc?: number } };
+      rebirths += Number(p.evo?.rebirths ?? 0); speciations += Number(p.evo?.speciations ?? 0);
+      born += Number(p.evo?.born ?? 0); culled += Number(p.evo?.culled ?? 0);
+      maxGen = Math.max(maxGen, Number(p.evo?.max_gen ?? 1));
+      liesOk += Number(p.neu?.lies_ok ?? 0); liesCaught += Number(p.neu?.lies_caught ?? 0);
+      if (p.neu?.pred_acc != null) predAcc = Number(p.neu.pred_acc);
     } catch {}
   }
 
-  const allNodes = (allNodesRes.results ?? []) as Array<{ id: number; state: number; energy: number }>;
+  const allNodes: NodeRow[] = snapNodes ?? [];
   const fert = computeBiomeFertility(allNodes);
   const biomesSummary = BIOMES.map((b) => {
     const list = allNodes.filter((n) => biomeOf(Number(n.id)).id === b.id);
@@ -177,13 +156,24 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
     const avgE = list.reduce((s, n) => s + Number(n.energy), 0) / Math.max(1, list.length);
     return { biome: b.label, active: active + '/' + list.length, avg_energy: Number(avgE.toFixed(1)), fertility: fert[b.id] };
   });
+  const roles = { deceiver: 0, altruist: 0, predictor: 0, balanced: 0 };
+  const byLin = new Map<number, { count: number; maxGen: number; fitSum: number; sample: string }>();
+  for (const n of allNodes) {
+    roles[classifyBrainRole(n.brain ?? '')] += 1;
+    const cur = byLin.get(n.lineage_id);
+    if (!cur) byLin.set(n.lineage_id, { count: 1, maxGen: n.gen, fitSum: n.fitness, sample: n.genome });
+    else { cur.count += 1; if (n.gen > cur.maxGen) cur.maxGen = n.gen; cur.fitSum += n.fitness; if (n.fitness > cur.fitSum / cur.count) cur.sample = n.genome; }
+  }
+  const dominantClans = Array.from(byLin.entries()).sort((a, b) => b[1].count - a[1].count || b[1].fitSum - a[1].fitSum).slice(0, 5).map(([id, c]) => ({ clan: id, members: c.count, max_gen: c.maxGen, avg_fit: Number((c.fitSum / c.count).toFixed(1)), traits: describeGenome(c.sample) }));
+  const leaders = allNodes.slice().sort((a, b) => b.fitness - a.fitness).slice(0, 4).map((n) => ({ id: n.id, biome: biomeOf(n.id).label, gen: n.gen, clan: n.lineage_id, role: classifyBrainRole(n.brain ?? ''), fit: Number(n.fitness.toFixed(1)), traits: describeGenome(n.genome) }));
+  const fading = allNodes.slice().sort((a, b) => a.state - b.state || a.energy - b.energy).slice(0, 3).map((n) => ({ id: n.id, biome: biomeOf(n.id).label, energy: n.energy, role: classifyBrainRole(n.brain ?? '') }));
 
   const probeRows = (probesRes.results ?? []) as Array<{ ch: number; scout_node: number; url: string; last_status: number; last_ms: number }>;
   const probeErrors = probeRows.filter((p) => p.last_status === 0 || p.last_status >= 400).length;
   const last = rows[rows.length - 1] ?? {};
   const activeCount = Number(last.active_nodes ?? allNodes.length);
   const dormantCount = Number(last.dormant_nodes ?? 0);
-  const totalNodes = Math.max(1, allNodes.length);
+  const totalNodes = Math.max(1, allNodes.length || activeCount + dormantCount);
   const pktTotal = Math.max(1, sum('pkt_total'));
   const stats = {
     windowMin: Math.max(5, Math.round((nowSec - sinceTs) / 60)), ticks: sum('ticks_run'),
@@ -192,36 +182,34 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
     diversity: Number(Number(last.diversity ?? state.diversity_ema ?? 0.8).toFixed(2)),
     pktOk: sum('pkt_ok'), pktErr: sum('pkt_err'), errRate: sum('pkt_err') / pktTotal,
     bypassTry: sum('bypass_try'), bypassOk: sum('bypass_ok'), drerEmitted: sum('drer_emitted'),
-    rebirths, speciations, maxGen, probeErrors, born, culled,
+    rebirths, speciations, maxGen, probeErrors, born, culled, liesOk, liesCaught, predAcc,
   };
 
   const trigger = detectTrigger(nowSec, lastChronTs, intervalSec, minCooldownSec, force, stats);
   if (!trigger) return { skipped: true, reason: 'interval_and_no_shift' };
   const { mood, tone } = deriveMood(stats);
-  const prevList = (prevChronRes.results ?? []) as Array<{ id: number; mood: string; trigger_reason: string }>;
+  const prevList = (prevChronRes.results ?? []) as Array<{ id: number }>;
   const lens = LENSES[(state.tick_seq + prevList.length) % LENSES.length];
-  const popCap = Math.max(64, Math.min(160, Number(env.POP_MAX ?? 128) || 128));
+  const popCap = Math.max(64, Math.min(512, Number(env.POP_MAX ?? 256) || 256));
   const dossier = {
     suggested_lens: lens, mood, biomes: biomesSummary,
-    population: { total: allNodes.length, floor: 64, cap: popCap, born: stats.born, culled: stats.culled, d1_writes_today: state.d1_day === day ? Number(state.d1_writes ?? 0) : 0 },
+    population: { total: allNodes.length, floor: 64, cap: popCap, born: stats.born, culled: stats.culled },
+    intelligence: { prediction_accuracy_pct: stats.predAcc, lies_succeeded: stats.liesOk, lies_caught: stats.liesCaught, roles },
     network: { active: stats.activeCount, dormant: stats.dormantCount, avg_energy: stats.avgEnergy, avg_monotony: stats.avgMonotony, diversity: stats.diversity, rebirths: stats.rebirths, new_clans: stats.speciations, max_generation: stats.maxGen },
-    dominant_clans: (clansRes.results as Array<Record<string, unknown>>).map((c) => ({ clan: c.lineage_id, members: c.members, max_gen: c.max_gen, avg_fit: c.avg_fit, traits: describeGenome(String(c.sample_genome ?? '')) })),
-    leaders: (topNodesRes.results as Array<Record<string, unknown>>).map((n) => ({ id: n.id, biome: biomeOf(Number(n.id)).label, gen: n.gen, clan: n.lineage_id, fit: Number(n.fitness ?? 0).toFixed(1), traits: describeGenome(String(n.genome ?? '')) })),
-    fading_nodes: (weakNodesRes.results as Array<Record<string, unknown>>).map((n) => ({ id: n.id, biome: biomeOf(Number(n.id)).label, energy: n.energy, monotony: n.monotony })),
+    dominant_clans: dominantClans, leaders, fading_nodes: fading,
     external_services: probeRows.map((p) => ({ channel: p.ch, url: p.url, status: p.last_status, ms: p.last_ms })),
   };
 
   const sysPrompt = [
-    'Ты — талантливый автор коротких документально-художественных заметок о цифровом микромире, поделённом на четыре области: Оазис, Фронтир, Архив и Шторм. Популяция умеет сама расти сверх 64 узлов и сжиматься обратно до минимума 64 под давлением ресурсов.',
+    'Ты — автор коротких документально-художественных заметок о цифровом микромире (Оазис, Фронтир, Архив, Шторм). В каждом узле живёт маленькая нейросеть: одни учатся точно предсказывать сигналы, другие помогают соседям, третьи пытаются обмануть и украсть энергию, а четвёртые их разоблачают.',
     'Настроение главы: ' + tone + '.',
-    'Строгие правила:',
-    '1. Пиши строго на чистом, живом русском языке — без английских слов (кроме названий сервисов и аббревиатуры DRER) и без канцеляризмов.',
-    '2. НИКОГДА не упоминай технические ключи вроде drer_wave, bypass_spike, population_boom, ch или названия полей JSON.',
-    '3. НЕ начинай со штампов вроде «в пространстве узлов» или «в глубине микромира» — начинай сразу с конкретной детали.',
+    'Правила:',
+    '1. Строго чистый, живой русский язык — без английских слов (кроме названий сервисов и DRER) и без канцеляризмов.',
+    '2. НЕ упоминай технические ключи вроде drer_wave, deception_wave, population_boom, ch или имена полей JSON.',
+    '3. Начинай сразу с конкретной детали, без штампов вроде «в пространстве узлов».',
     '4. Раскрой один фокус (ориентир: ' + lens + ') в 2–3 коротких абзаца (110–190 слов). Без списков и заголовков.',
   ].join(String.fromCharCode(10));
-  const userPrompt = 'Фактический срез событий:' + String.fromCharCode(10) + JSON.stringify(dossier);
-  const messages = [{ role: 'system', content: sysPrompt }, { role: 'user', content: userPrompt }];
+  const messages = [{ role: 'system', content: sysPrompt }, { role: 'user', content: 'Фактический срез событий:' + String.fromCharCode(10) + JSON.stringify(dossier) }];
 
   let text = ''; let finishReason = ''; let neuronsEst = estCost;
   try {
@@ -236,7 +224,7 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
     }
     const parsed = extractAiText(raw);
     text = parsed.text; finishReason = parsed.finishReason;
-    neuronsEst = parsed.totalTokens > 0 ? Math.max(40, Math.round(parsed.totalTokens * 0.08)) : Math.max(60, Math.round(((sysPrompt.length + userPrompt.length + text.length) / 4) * 0.08));
+    neuronsEst = parsed.totalTokens > 0 ? Math.max(40, Math.round(parsed.totalTokens * 0.08)) : Math.max(60, Math.round(((sysPrompt.length + text.length) / 4) * 0.08));
   } catch (err) {
     const msg = String(err ?? '');
     if (msg.includes('4006') || msg.toLowerCase().includes('free allocation')) {
@@ -256,12 +244,10 @@ export async function maybeRunChronicler(env: ChroniclerEnv, state: EnvStateWith
     env.DB.prepare('DELETE FROM chronicles WHERE id NOT IN (SELECT id FROM chronicles ORDER BY id DESC LIMIT 120)'),
     env.DB.prepare('DELETE FROM ai_quota WHERE updated_ts < ?').bind(nowSec - 14 * 86400),
   ]);
-
+  state.last_chron_ts = nowSec;
   const insertedId = Number(batchRes[1]?.meta?.last_row_id ?? 0);
   let tgSent = 0;
   if (env.TG_BOT_TOKEN) tgSent = await broadcastChapterToTg(env, { id: insertedId, created_ts: nowSec, tick_from: tickFrom, tick_to: tickTo, mood, trigger_reason: trigger, neurons_est: neuronsEst, body: text }).catch(() => 0);
-  if (env.REPORT_WEBHOOK) {
-    await sendNotify({ REPORT_WEBHOOK: env.REPORT_WEBHOOK }, '📖 Летописец [' + mood + ' | ' + trigger + ' | pop ' + allNodes.length + ' | gen ' + stats.maxGen + ' | ~' + neuronsEst + 'n]' + String.fromCharCode(10, 10) + text);
-  }
-  return { ok: true, chapter_id: insertedId, mood, trigger, pop: allNodes.length, born: stats.born, culled: stats.culled, max_gen: stats.maxGen, model, neurons_est: neuronsEst, quota_used_today: quota.neurons_used + neuronsEst, quota_budget: budget, tg_sent: tgSent, text };
+  if (env.REPORT_WEBHOOK) await sendNotify({ REPORT_WEBHOOK: env.REPORT_WEBHOOK }, '📖 Летописец [' + mood + ' | ' + trigger + ' | pop ' + allNodes.length + ' | gen ' + stats.maxGen + ' | ~' + neuronsEst + 'n]' + String.fromCharCode(10, 10) + text);
+  return { ok: true, chapter_id: insertedId, mood, trigger, pop: allNodes.length, pred_acc: stats.predAcc, lies_ok: stats.liesOk, lies_caught: stats.liesCaught, model, neurons_est: neuronsEst, quota_used_today: quota.neurons_used + neuronsEst, quota_budget: budget, tg_sent: tgSent, text };
 }
