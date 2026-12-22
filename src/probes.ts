@@ -19,6 +19,22 @@ export interface ProbeResult {
   flippedState: boolean;
 }
 
+export function unwrapProbeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname.endsWith('google.com') && u.pathname === '/url') {
+      const target = u.searchParams.get('q') || u.searchParams.get('url');
+      if (target && (target.startsWith('https://') || target.startsWith('http://'))) {
+        return target;
+      }
+    }
+  } catch {
+    // keep original
+  }
+  return trimmed;
+}
+
 export async function ensureProbesTable(db: D1Database): Promise<void> {
   await db
     .prepare(
@@ -52,14 +68,16 @@ export async function upsertProbe(
   ch: number,
   scoutNode: number,
   url: string
-): Promise<void> {
+): Promise<string> {
   await ensureProbesTable(db);
+  const cleanUrl = unwrapProbeUrl(url);
   await db
     .prepare(
       'INSERT INTO probe_targets (ch, scout_node, url, last_status, last_ms, checked_ts) VALUES (?,?,?,0,0,0) ON CONFLICT(ch) DO UPDATE SET scout_node=excluded.scout_node, url=excluded.url'
     )
-    .bind(ch, scoutNode, url)
+    .bind(ch, scoutNode, cleanUrl)
     .run();
+  return cleanUrl;
 }
 
 export async function deleteProbe(db: D1Database, ch: number): Promise<void> {
@@ -70,10 +88,10 @@ export async function deleteProbe(db: D1Database, ch: number): Promise<void> {
 export async function seedStarterProbes(db: D1Database): Promise<number> {
   await ensureProbesTable(db);
   const starters: Array<[number, number, string]> = [
-    [0, 0, 'https://www.cloudflare.com/cdn-cgi/trace'],
-    [1, 4, 'https://www.githubstatus.com/api/v2/status.json'],
-    [2, 8, 'https://api.github.com/zen'],
-    [3, 12, 'https://httpbin.org/status/200'],
+    [0, 0, 'https://status.epicgames.com/api/v2/summary.json'],
+    [1, 4, 'https://discordstatus.com/api/v2/summary.json'],
+    [2, 8, 'https://status.twitch.com/api/v2/status.json'],
+    [3, 12, 'https://www.cloudflare.com/cdn-cgi/trace'],
   ];
   const stmts = starters.map(([ch, scout, url]) =>
     db
@@ -105,16 +123,31 @@ export async function ingestScheduledProbes(
 
   await Promise.all(
     results.map(async (t) => {
+      const cleanUrl = unwrapProbeUrl(t.url);
       const t0 = Date.now();
       let status = 0;
       let ok = false;
       try {
-        const resp = await fetch(t.url, {
-          headers: { 'user-agent': 'cf-microworld/2.0' },
+        const resp = await fetch(cleanUrl, {
+          headers: { 'user-agent': 'cf-microworld/3.0' },
           signal: AbortSignal.timeout(4000),
         });
         status = resp.status;
         ok = resp.ok;
+        // Inspect Statuspage JSON indicator (Epic/Fortnite, Discord, Twitch)
+        if (ok && (resp.headers.get('content-type') ?? '').includes('json')) {
+          const body = (await resp.json().catch(() => null)) as {
+            status?: { indicator?: string };
+          } | null;
+          const ind = body?.status?.indicator;
+          if (ind === 'major' || ind === 'critical') {
+            status = 503;
+            ok = false;
+          } else if (ind === 'minor' || ind === 'maintenance') {
+            status = 429;
+            ok = false;
+          }
+        }
       } catch {
         status = 0;
         ok = false;
@@ -139,9 +172,9 @@ export async function ingestScheduledProbes(
       updates.push(
         db
           .prepare(
-            'UPDATE probe_targets SET last_status=?, last_ms=?, checked_ts=? WHERE ch=?'
+            'UPDATE probe_targets SET url=?, last_status=?, last_ms=?, checked_ts=? WHERE ch=?'
           )
-          .bind(status, latencyMs, nowSec, t.ch)
+          .bind(cleanUrl, status, latencyMs, nowSec, t.ch)
       );
     })
   );

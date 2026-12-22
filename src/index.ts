@@ -1,4 +1,4 @@
-import { runTickBatch } from './engine';
+import { BIOMES, biomeOf, runTickBatch } from './engine';
 import type { EdgeRow, NodeRow, PulseRow } from './engine';
 import {
   deleteProbe,
@@ -94,7 +94,7 @@ export default {
       return json({
         ok: true,
         service: 'cf-microworld',
-        version: '2.1-probes',
+        version: '3.0-biomes',
         ai_bound: Boolean(env.AI),
         tg_configured: Boolean(env.TG_BOT_TOKEN),
       });
@@ -144,9 +144,9 @@ export default {
       if (!targetUrl.startsWith('https://') && !targetUrl.startsWith('http://')) {
         return json({ error: 'url must start with http:// or https://' }, 400);
       }
-      await upsertProbe(env.DB, ch, scout, targetUrl);
+      const savedUrl = await upsertProbe(env.DB, ch, scout, targetUrl);
       const probes = await listProbes(env.DB);
-      return json({ ok: true, ch, scout_node: scout, url: targetUrl, probes });
+      return json({ ok: true, ch, scout_node: scout, url: savedUrl, probes });
     }
 
     if (url.pathname === '/probes' && req.method === 'DELETE') {
@@ -162,14 +162,24 @@ export default {
     if (url.pathname === '/status' && req.method === 'GET') {
       await ensureEvolutionColumns(env.DB);
       const day = new Date(nowSec * 1000).toISOString().slice(0, 10);
-      const [envRes, metricsRes, countRes, quotaRes, clansRes, probesRes] = await env.DB.batch([
+      const [envRes, metricsRes, nodesAllRes, quotaRes, clansRes, probesRes] = await env.DB.batch([
         env.DB.prepare('SELECT * FROM env_state WHERE id = 1'),
         env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 12'),
-        env.DB.prepare('SELECT COUNT(*) AS nodes_count, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit FROM nodes'),
+        env.DB.prepare('SELECT id, state, energy, monotony, gen, fitness FROM nodes LIMIT 128'),
         env.DB.prepare('SELECT * FROM ai_quota WHERE day_utc = ?').bind(day),
         env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 8'),
         env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms, checked_ts FROM probe_targets ORDER BY ch ASC'),
       ]);
+      const nodeRows = (nodesAllRes.results ?? []) as Array<{ id: number; state: number; energy: number; monotony: number; gen: number; fitness: number }>;
+      const maxGen = nodeRows.reduce((m, n) => Math.max(m, Number(n.gen ?? 1)), 1);
+      const avgFit = nodeRows.reduce((s, n) => s + Number(n.fitness ?? 0), 0) / Math.max(1, nodeRows.length);
+      const biomeAgg = BIOMES.map((b) => {
+        const list = nodeRows.filter((n) => biomeOf(Number(n.id)).id === b.id);
+        const active = list.filter((n) => Number(n.state) === 1).length;
+        const avgE = list.reduce((s, n) => s + Number(n.energy), 0) / Math.max(1, list.length);
+        const avgM = list.reduce((s, n) => s + Number(n.monotony), 0) / Math.max(1, list.length);
+        return { label: b.label, active, total: list.length, avg_energy: Number(avgE.toFixed(1)), avg_mono: Math.round(avgM) };
+      });
       const clans = (clansRes.results as Array<Record<string, unknown>>).map((c) => ({
         lineage_id: c.lineage_id,
         members: c.members,
@@ -180,7 +190,8 @@ export default {
       }));
       return json({
         state: envRes.results[0] ?? null,
-        nodes: countRes.results[0] ?? null,
+        nodes: { nodes_count: nodeRows.length, max_gen: maxGen, avg_fit: Number(avgFit.toFixed(1)) },
+        biomes: biomeAgg,
         clans,
         probes: probesRes.results ?? [],
         ai_quota_today: quotaRes.results[0] ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 },
@@ -483,7 +494,7 @@ async function buildAndSendReport(
   };
 
   const text = [
-    '[Microworld v2 ' + summary.window_min + 'm] ticks=' + summary.ticks +
+    '[Microworld v3 ' + summary.window_min + 'm] ticks=' + summary.ticks +
       ' | nodes=' + summary.active + '↑/' + summary.dormant + '↓' +
       ' | E=' + summary.avg_energy + ' mono=' + summary.avg_monotony +
       ' div=' + summary.diversity,
