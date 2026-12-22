@@ -1,3 +1,4 @@
+import { biomeOf } from './engine';
 import type { EnvState } from './engine';
 import { sendNotify } from './notify';
 import { broadcastChapterToTg } from './tg-bot';
@@ -31,6 +32,15 @@ interface QuotaRow {
   exhausted: number;
 }
 
+const LENSES = [
+  'соперничество двух кланов и их разные стратегии выживания',
+  'контраст между Оазисом, Фронтиром, Архивом и Штормом',
+  'судьба одного старого узла или лидера по выносливости',
+  'влияние внешнего сигнала (статусов Fortnite/Discord/Twitch/Cloudflare) на разведчиков',
+  'рождение нового мутировавшего поколения или неожиданного вида',
+  'тихие внутренние сдвиги доверия, усталости и скуки в сети',
+];
+
 function utcDay(nowSec: number): string {
   return new Date(nowSec * 1000).toISOString().slice(0, 10);
 }
@@ -48,7 +58,6 @@ function deriveMood(stats: {
   avgMonotony: number;
   diversity: number;
   drerEmitted: number;
-  envInjects: number;
   rebirths: number;
   speciations: number;
   probeErrors: number;
@@ -56,27 +65,27 @@ function deriveMood(stats: {
   const bypassFailRate =
     stats.bypassTry > 0 ? (stats.bypassTry - stats.bypassOk) / stats.bypassTry : 0;
 
-  if (stats.probeErrors >= 2 || bypassFailRate >= 0.55 || stats.errRate >= 0.25 || stats.dormantRatio >= 0.2) {
+  if (stats.probeErrors >= 2 || bypassFailRate >= 0.55 || stats.errRate >= 0.25 || stats.dormantRatio >= 0.25) {
     return {
       mood: 'alarm',
-      tone: 'тревожный, напряжённый, с ощущением трещин и нарастающего риска',
+      tone: 'напряжённый, тревожный, с ощущением сбоя и нарастающего давления',
     };
   }
-  if (stats.avgMonotony >= 130 || stats.diversity < 0.35) {
+  if (stats.avgMonotony >= 115 || stats.diversity < 0.4) {
     return {
       mood: 'stagnant',
-      tone: 'вязкий, сонный, предгрозовой — будто воздух в коридорах застоялся',
+      tone: 'вязкий, сонный, тихий перед переменой',
     };
   }
-  if (stats.rebirths >= 4 || stats.speciations >= 1 || stats.bypassOk >= 3 || stats.drerEmitted >= 20 || stats.envInjects >= 4) {
+  if (stats.rebirths >= 4 || stats.speciations >= 1 || stats.drerEmitted >= 28) {
     return {
       mood: 'restless',
-      tone: 'взбудораженный, эволюционный, полный смены поколений и новых кланов',
+      tone: 'живой, подвижный, с чувством смены эпох и перестройки кланов',
     };
   }
   return {
     mood: 'calm',
-    tone: 'сдержанно-спокойный, наблюдательный, почти медитативный',
+    tone: 'сдержанный, ясный, наблюдательный',
   };
 }
 
@@ -91,7 +100,6 @@ function detectTrigger(
     drerEmitted: number;
     diversity: number;
     dormantCount: number;
-    envInjects: number;
     rebirths: number;
     speciations: number;
     probeErrors: number;
@@ -100,16 +108,18 @@ function detectTrigger(
   if (force) return 'manual';
   const elapsed = nowSec - lastChronTs;
   if (elapsed >= intervalSec) return 'schedule';
+  if (elapsed < Math.min(1800, minCooldownSec)) return null;
+
+  // Immediate alerts allowed after shorter cooldown
+  if (stats.probeErrors >= 1) return 'external_outage';
+  if (stats.speciations >= 1) return 'new_clan_born';
   if (elapsed < minCooldownSec) return null;
 
-  if (stats.probeErrors >= 2) return 'external_outage';
-  if (stats.speciations >= 1) return 'new_clan_born';
-  if (stats.rebirths >= 6) return 'generation_shift';
-  if (stats.bypassTry >= 18) return 'bypass_spike';
-  if (stats.drerEmitted >= 32) return 'drer_wave';
-  if (stats.diversity < 0.3) return 'diversity_drop';
-  if (stats.dormantCount >= 10) return 'dormancy_wave';
-  if (stats.envInjects >= 5) return 'env_intervention';
+  if (stats.rebirths >= 8) return 'generation_shift';
+  if (stats.bypassTry >= 24) return 'bypass_spike';
+  if (stats.drerEmitted >= 45) return 'drer_wave';
+  if (stats.diversity < 0.35) return 'diversity_drop';
+  if (stats.dormantCount >= 14) return 'dormancy_wave';
   return null;
 }
 
@@ -145,11 +155,11 @@ export async function maybeRunChronicler(
 
   const day = utcDay(nowSec);
   const dailyLimit = num(env.AI_DAILY_NEURON_LIMIT, 10000);
-  const minReserve = num(env.CHRONICLER_MIN_RESERVE, 2500);
-  const estCost = num(env.CHRONICLER_EST_COST, 450);
+  const minReserve = num(env.CHRONICLER_MIN_RESERVE, 2000);
+  const estCost = num(env.CHRONICLER_EST_COST, 180);
   const intervalSec = Math.max(1800, num(env.CHRONICLER_INTERVAL_SEC, 7200));
-  const minCooldownSec = Math.max(600, num(env.CHRONICLER_MIN_COOLDOWN_SEC, 1800));
-  const model = env.CHRONICLER_MODEL || '@cf/meta/llama-3.1-8b-instruct-fast';
+  const minCooldownSec = Math.max(1800, num(env.CHRONICLER_MIN_COOLDOWN_SEC, 3600));
+  const model = env.CHRONICLER_MODEL || '@cf/google/gemma-3-12b-it';
   const lastChronTs = Number(state.last_chron_ts ?? 0);
   const sinceTs = lastChronTs > 0 ? lastChronTs : nowSec - intervalSec;
 
@@ -158,8 +168,6 @@ export async function maybeRunChronicler(
     metricsRes,
     weakNodesRes,
     topNodesRes,
-    boredNodesRes,
-    drerRes,
     clansRes,
     probesRes,
     prevChronRes,
@@ -168,11 +176,9 @@ export async function maybeRunChronicler(
     env.DB.prepare('SELECT * FROM agg_metrics WHERE bucket_ts >= ? ORDER BY bucket_ts ASC').bind(sinceTs),
     env.DB.prepare('SELECT id, gen, lineage_id, state, energy, monotony, fitness FROM nodes WHERE state = 0 OR energy <= 30 ORDER BY state ASC, energy ASC LIMIT 4'),
     env.DB.prepare('SELECT id, gen, lineage_id, complexity, fitness, genome FROM nodes ORDER BY fitness DESC, complexity DESC LIMIT 4'),
-    env.DB.prepare('SELECT id, gen, lineage_id, monotony, energy FROM nodes ORDER BY monotony DESC LIMIT 3'),
-    env.DB.prepare('SELECT origin_id, ch, COUNT(*) AS pulses, MAX(ABS(signed_amp)) AS peak_amp FROM drer_pulses GROUP BY origin_id, ch ORDER BY peak_amp DESC LIMIT 3'),
     env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 5'),
     env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms FROM probe_targets WHERE checked_ts > 0 ORDER BY last_status DESC, last_ms DESC LIMIT 6'),
-    env.DB.prepare('SELECT created_ts, mood, focus_hint, body FROM chronicles ORDER BY id DESC LIMIT 1'),
+    env.DB.prepare('SELECT id, mood, trigger_reason FROM chronicles ORDER BY id DESC LIMIT 2'),
   ]);
 
   const quota = (quotaRes.results[0] as QuotaRow | undefined) ?? {
@@ -238,7 +244,6 @@ export async function maybeRunChronicler(
     bypassTry: sum('bypass_try'),
     bypassOk: sum('bypass_ok'),
     drerEmitted: sum('drer_emitted'),
-    envInjects: sum('env_injects'),
     rebirths,
     speciations,
     maxGen,
@@ -258,9 +263,8 @@ export async function maybeRunChronicler(
   }
 
   const { mood, tone } = deriveMood(stats);
-  const prev = prevChronRes.results[0] as
-    | { created_ts: number; mood: string; focus_hint: string; body: string }
-    | undefined;
+  const prevList = (prevChronRes.results ?? []) as Array<{ id: number; mood: string; trigger_reason: string }>;
+  const lens = LENSES[(state.tick_seq + prevList.length) % LENSES.length];
 
   const dominantClans = (clansRes.results as Array<Record<string, unknown>>).map((c) => ({
     clan: c.lineage_id,
@@ -271,9 +275,7 @@ export async function maybeRunChronicler(
   }));
 
   const dossier = {
-    window_min: stats.windowMin,
-    ticks: stats.ticks,
-    trigger,
+    suggested_lens: lens,
     mood,
     network: {
       active: stats.activeCount,
@@ -281,48 +283,44 @@ export async function maybeRunChronicler(
       avg_energy: stats.avgEnergy,
       avg_monotony: stats.avgMonotony,
       diversity: stats.diversity,
-      bypass_ok: stats.bypassOk,
-      bypass_try: stats.bypassTry,
-      drer_emitted: stats.drerEmitted,
       rebirths: stats.rebirths,
-      new_clans_speciated: stats.speciations,
+      new_clans: stats.speciations,
       max_generation: stats.maxGen,
-      external_probe_errors: stats.probeErrors,
     },
-    evolution: {
-      dominant_clans: dominantClans,
-      fitness_leaders: (topNodesRes.results as Array<Record<string, unknown>>).map((n) => ({
-        id: n.id,
-        gen: n.gen,
-        clan: n.lineage_id,
-        complexity: n.complexity,
-        fit: Number(n.fitness ?? 0).toFixed(1),
-        traits: describeGenome(String(n.genome ?? '')),
-      })),
-      fading_nodes: weakNodesRes.results,
-      bored_nodes: boredNodesRes.results,
-      drer_hotspots: drerRes.results,
-      external_probes: probeRows,
-    },
-    previous_chapter: prev
-      ? {
-          mood: prev.mood,
-          excerpt: String(prev.body).slice(0, 180),
-        }
-      : null,
+    dominant_clans: dominantClans,
+    leaders: (topNodesRes.results as Array<Record<string, unknown>>).map((n) => ({
+      id: n.id,
+      biome: biomeOf(Number(n.id)).label,
+      gen: n.gen,
+      clan: n.lineage_id,
+      fit: Number(n.fitness ?? 0).toFixed(1),
+      traits: describeGenome(String(n.genome ?? '')),
+    })),
+    fading_nodes: (weakNodesRes.results as Array<Record<string, unknown>>).map((n) => ({
+      id: n.id,
+      biome: biomeOf(Number(n.id)).label,
+      energy: n.energy,
+      monotony: n.monotony,
+    })),
+    external_services: probeRows.map((p) => ({
+      channel: p.ch,
+      url: p.url,
+      status: p.last_status,
+      ms: p.last_ms,
+    })),
   };
 
   const sysPrompt = [
-    'Ты — Летописец эволюционирующего цифрового микромира: узлы имеют 16-символьный геном (грамматику реакций, кооперацию, риск, чувствительность к DRER и метку рода hue), сменяют поколения, скрещиваются, образуют кланы и слушают сигналы внешнего мира (external_probes).',
-    'Тон этой главы: ' + tone + '.',
-    'Правила:',
-    '1. НЕ пересказывай все цифры подряд и НЕ пиши списки.',
-    '2. САМ выбери ОДИН самый яркий фокус: возвышение или вымирание клана, рождение нового вида, реакцию разведчиков на сбой/задержку внешнего канала, судьбу лидера по fitness или вспышку DRER.',
-    '3. Напиши живую, атмосферную хронику ровно в 2–3 коротких абзаца на русском языке (120–220 слов). Без Markdown-заголовков.',
-    '4. Не повторяй сюжет прошлой главы — покажи эволюционный сдвиг.',
+    'Ты — талантливый автор коротких документально-художественных заметок о цифровом микромире, поделённом на четыре области: Оазис, Фронтир, Архив и Шторм.',
+    'Настроение главы: ' + tone + '.',
+    'Строгие правила:',
+    '1. Пиши строго на чистом, естественном русском языке — НИКАКИХ английских слов (кроме названий сервисов и аббревиатуры DRER).',
+    '2. НИКОГДА не упоминай технические ключи вроде drer_wave, bypass_spike, generation_shift, ch или названия полей JSON.',
+    '3. НЕ повторяй штампы вроде «в пространстве узлов вздулся воздух» или «дрезерная энергия». Начни сразу с живой детали.',
+    '4. Раскрой один фокус (ориентир: ' + lens + ') в 2–3 коротких абзаца (110–190 слов). Без списков и заголовков.',
   ].join(String.fromCharCode(10));
 
-  const userPrompt = 'Срез событий и кланов (JSON):' + String.fromCharCode(10) + JSON.stringify(dossier);
+  const userPrompt = 'Фактический срез событий:' + String.fromCharCode(10) + JSON.stringify(dossier);
 
   let text = '';
   let neuronsEst = estCost;
@@ -335,17 +333,17 @@ export async function maybeRunChronicler(
         { role: 'system', content: sysPrompt },
         { role: 'user', content: userPrompt },
       ],
-      max_tokens: 450,
-      temperature: 0.85,
+      max_tokens: 420,
+      temperature: 0.9,
     });
     const parsed = extractAiText(raw);
     text = parsed.text;
     if (parsed.totalTokens > 0) {
-      neuronsEst = Math.max(120, Math.round(parsed.totalTokens * 0.45));
+      neuronsEst = Math.max(40, Math.round(parsed.totalTokens * 0.08));
     } else {
       neuronsEst = Math.max(
-        estCost,
-        Math.round(((sysPrompt.length + userPrompt.length + text.length) / 4) * 0.45)
+        60,
+        Math.round(((sysPrompt.length + userPrompt.length + text.length) / 4) * 0.08)
       );
     }
   } catch (err) {

@@ -63,6 +63,42 @@ export interface EnvState {
   last_rep_ts: number;
 }
 
+export interface BiomeSpec {
+  id: number;
+  key: string;
+  label: string;
+  upkeep: number;
+  acceptGain: number;
+  novelGain: number;
+  okGain: number;
+  drerMult: number;
+  mutRate: number;
+  ageBonus: number;
+  errTrustDrop: number;
+}
+
+export const BIOMES: BiomeSpec[] = [
+  { id: 0, key: 'oasis', label: 'Оазис', upkeep: 1, acceptGain: 2, novelGain: 0, okGain: 1, drerMult: 0.75, mutRate: 0.12, ageBonus: 120, errTrustDrop: 5 },
+  { id: 1, key: 'frontier', label: 'Фронтир', upkeep: 2, acceptGain: 3, novelGain: 2, okGain: 2, drerMult: 1.0, mutRate: 0.16, ageBonus: 0, errTrustDrop: 6 },
+  { id: 2, key: 'archive', label: 'Архив', upkeep: 1, acceptGain: 2, novelGain: 1, okGain: 1, drerMult: 0.65, mutRate: 0.08, ageBonus: 320, errTrustDrop: 3 },
+  { id: 3, key: 'storm', label: 'Шторм', upkeep: 2, acceptGain: 2, novelGain: 1, okGain: 1, drerMult: 1.5, mutRate: 0.26, ageBonus: -160, errTrustDrop: 7 },
+];
+
+export function biomeOf(nodeId: number): BiomeSpec {
+  const idx = Math.floor((nodeId % 64) / 16);
+  return BIOMES[clamp(idx, 0, 3)];
+}
+
+function popcount16(m: number): number {
+  let x = m & 0xFFFF;
+  let c = 0;
+  while (x !== 0) {
+    c += x & 1;
+    x >>>= 1;
+  }
+  return c;
+}
+
 export interface LineageStat {
   lineage_id: number;
   count: number;
@@ -148,18 +184,18 @@ const SensorModule = {
   updateMonotony(node: NodeRow, inPkt: number): boolean {
     if (inPkt === 0) {
       node.silent_ticks = Math.min(255, node.silent_ticks + 1);
-      node.monotony = clamp(node.monotony + 5, 0, 255);
+      node.monotony = clamp(node.monotony + 7, 0, 255);
       return false;
     }
     const cur = unpack3(inPkt);
     const prev = unpack3(node.last_in_pkt);
     const sameOpCh = cur.op === prev.op && cur.ch === prev.ch;
     const valDiff = Math.abs(cur.val - prev.val);
-    const isNovel = !sameOpCh || valDiff >= 20 || (cur.flags & FL.NOVEL) !== 0;
+    const isNovel = !sameOpCh || valDiff >= 22 || (cur.flags & FL.NOVEL) !== 0;
 
     node.monotony = isNovel
-      ? clamp(Math.floor(node.monotony * 0.58 - 10), 0, 255)
-      : clamp(node.monotony + (valDiff < 8 ? 12 : 5), 0, 255);
+      ? clamp(Math.floor(node.monotony * 0.65 - 6), 0, 255)
+      : clamp(node.monotony + (valDiff < 10 ? 15 : 8), 0, 255);
     node.silent_ticks = 0;
     node.last_in_pkt = inPkt;
     return isNovel;
@@ -184,33 +220,32 @@ const EgoMaskModule = {
     gene: DecodedGenome,
     inPkt: number,
     isNovel: boolean
-  ): { accept: boolean; outPkt: number; sameClan: boolean } {
+  ): { accept: boolean; outPkt: number; sameClan: boolean; specialistHit: boolean } {
     if (inPkt === 0) {
       const ch = (node.id + (node.age_ticks & 3)) & 0xF;
-      const op = node.silent_ticks >= 7 ? OP.ASK : OP.PING;
+      const op = node.silent_ticks >= 6 ? OP.ASK : OP.PING;
       const val = clamp(85 + Math.floor(node.monotony / 3) + gene.valShift, 20, 255);
-      return { accept: false, outPkt: pack3(op, 0, ch, gene.hue, val), sameClan: false };
+      return { accept: false, outPkt: pack3(op, 0, ch, gene.hue, val), sameClan: false, specialistHit: false };
     }
 
     const p = unpack3(inPkt);
     const urgent = (p.flags & FL.URGENT) !== 0;
     const sameClan = p.srcTag === gene.hue;
-    const maskOk =
-      urgent ||
-      ((node.op_mask & (1 << p.op)) !== 0 && (node.ch_mask & (1 << p.ch)) !== 0);
+    const chMatch = (node.ch_mask & (1 << p.ch)) !== 0;
+    const maskOk = urgent || ((node.op_mask & (1 << p.op)) !== 0 && chMatch);
+    const specialistHit = chMatch && popcount16(node.ch_mask) <= 8;
 
-    const kinBonus = sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.7);
-    const monotonyDrop =
-      Math.floor(node.monotony / 7) + Math.floor(node.silent_ticks / 4);
+    const kinBonus = sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.8);
+    const monotonyDrop = Math.floor(node.monotony / 7) + Math.floor(node.silent_ticks / 4);
     const effThresh = clamp(
       node.base_thresh - monotonyDrop - node.drer_bias - kinBonus,
-      10,
+      12,
       245
     );
-    const score = p.val + (isNovel ? 28 : 0) + (urgent ? 38 : 0);
+    const score = p.val + (isNovel ? 26 : 0) + (urgent ? 38 : 0);
 
     if (!maskOk || score < effThresh) {
-      return { accept: false, outPkt: 0, sameClan };
+      return { accept: false, outPkt: 0, sameClan, specialistHit: false };
     }
 
     const mappedOp = gene.ops[p.op % 10] ?? OP.ACK;
@@ -221,7 +256,7 @@ const EgoMaskModule = {
     if (mappedOp === OP.ACK || mappedOp === OP.VOTE) outFlags |= FL.OK;
 
     const outVal = clamp(
-      Math.floor(p.val * 0.85 + node.complexity * 4 + gene.valShift),
+      Math.floor(p.val * 0.82 + node.complexity * 4 + gene.valShift),
       1,
       255
     );
@@ -229,6 +264,7 @@ const EgoMaskModule = {
       accept: true,
       outPkt: mappedOp === OP.NOP ? 0 : pack3(mappedOp, outFlags, p.ch, gene.hue, outVal),
       sameClan,
+      specialistHit,
     };
   },
 };
@@ -249,12 +285,12 @@ const BypassModule = {
     const pSuccess = clamp(
       0.22 + 0.05 * node.complexity + 0.002 * node.energy + gene.risk * 0.01 - riskPenalty,
       0.1,
-      0.8
+      0.78
     );
     const ok = nextRand(env) < pSuccess;
 
     if (!ok) {
-      const loss = 5 + Math.floor(gene.risk / 4);
+      const loss = 6 + Math.floor(gene.risk / 3);
       node.energy = clamp(node.energy - loss, 0, 255);
       for (const e of allOutEdges) {
         if ((e.allowed_ch & (1 << ch)) === 0 || e.trust < e.min_trust) {
@@ -267,7 +303,7 @@ const BypassModule = {
 
     node.energy = clamp(node.energy - 5, 0, 255);
     node.xp += 12;
-    node.monotony = clamp(node.monotony - 48, 0, 255);
+    node.monotony = clamp(node.monotony - 45, 0, 255);
 
     const candidate = allNodeIds[Math.floor(nextRand(env) * allNodeIds.length)];
     if (
@@ -308,11 +344,11 @@ const GrowthModule = {
       return { leveledUp: false };
     }
 
-    const needXp = node.complexity * 40;
+    const needXp = node.complexity * 45;
     if (node.complexity < 8 && node.xp >= needXp) {
       node.xp -= needXp;
       node.complexity += 1;
-      node.bypass_thresh = clamp(node.bypass_thresh - 3, 110, 225);
+      node.bypass_thresh = clamp(node.bypass_thresh - 3, 105, 225);
       node.ch_mask =
         (node.ch_mask | (1 << ((node.id + node.complexity) & 0xF))) & 0xFFFF;
       return { leveledUp: true };
@@ -334,11 +370,9 @@ const DRERHook = {
     tick: number
   ): PulseRow | null {
     if (Math.abs(deltaE) < 10 && !leveledUp && !bypassOk) return null;
-    const raw = leveledUp
-      ? 48
-      : bypassOk
-      ? 34
-      : clamp(Math.round(deltaE * 2.0), -60, 60);
+    const biome = biomeOf(node.id);
+    const base = leveledUp ? 44 : bypassOk ? 32 : clamp(Math.round(deltaE * 1.9), -58, 58);
+    const raw = clamp(Math.round(base * biome.drerMult), -64, 64);
     if (Math.abs(raw) < this.MIN_AMP) return null;
     return {
       origin_id: node.id,
@@ -363,10 +397,11 @@ const DRERHook = {
         const dst = nodesById.get(e.dst_id);
         if (!dst) continue;
         const g = geneById.get(dst.id);
-        const sens = g ? 0.35 + (g.drerSens / 15) * 1.15 : 0.8;
+        const b = biomeOf(dst.id);
+        const sens = (g ? 0.35 + (g.drerSens / 15) * 1.15 : 0.8) * b.drerMult;
         const eff = Math.round(pl.signed_amp * sens * (0.5 + e.weight / 510));
         dst.drer_bias = clamp(dst.drer_bias + Math.trunc(eff / 3), -48, 48);
-        dst.monotony = clamp(dst.monotony - Math.abs(Math.trunc(eff / 4)), 0, 255);
+        dst.monotony = clamp(dst.monotony - Math.abs(Math.trunc(eff / 5)), 0, 255);
       }
       const decayed = Math.round(pl.signed_amp * this.DECAY);
       if (pl.ttl > 1 && Math.abs(decayed) >= this.MIN_AMP && next.length < 48) {
@@ -496,12 +531,13 @@ export function runTickBatch(
     const activePool = nodes.filter((n) => n.state === 1);
 
     for (const node of nodes) {
+      const biome = biomeOf(node.id);
       const gene = geneById.get(node.id) ?? decodeGenome(node.genome);
       node.age_ticks += 1;
-      node.fitness *= 0.996;
+      node.fitness *= 0.994;
 
       const maxDormant = 14 + (node.id % 6);
-      const maxAge = 960 + ((node.id * 37) % 320);
+      const maxAge = 880 + biome.ageBonus + ((node.id * 37) % 260);
       const needsRebirth =
         activePool.length >= 4 &&
         (node.dormant_streak >= maxDormant || node.age_ticks >= maxAge);
@@ -509,7 +545,7 @@ export function runTickBatch(
       if (needsRebirth) {
         const parentA = pickTournamentParent(activePool, node.id, env);
         let childGenome = parentA.genome;
-        if (rand() < 0.25) {
+        if (rand() < 0.28) {
           const parentB = pickTournamentParent(activePool, parentA.id, env);
           if (parentB.id !== parentA.id) {
             childGenome = crossoverGenome(parentA.genome, parentB.genome, rand);
@@ -519,10 +555,10 @@ export function runTickBatch(
 
         const dominantShare = (lineageCounts.get(parentA.lineage_id) ?? 0) / Math.max(1, nodes.length);
         let childLineage = parentA.lineage_id;
-        let mutRate = 0.14;
-        if (dominantShare >= 0.45) {
+        let mutRate = biome.mutRate;
+        if (dominantShare >= 0.4) {
           childLineage = ((env.tick_seq * 131 + node.id * 17) % 899999) + 100000;
-          mutRate = 0.35;
+          mutRate = 0.36;
           metrics.speciations += 1;
         }
 
@@ -530,19 +566,19 @@ export function runTickBatch(
         node.lineage_id = childLineage;
         node.parent_id = parentA.id;
         node.gen = Math.max(1, parentA.gen) + 1;
-        node.base_thresh = clamp(parentA.base_thresh + Math.round((rand() - 0.5) * 18), 25, 220);
-        node.bypass_thresh = clamp(parentA.bypass_thresh + Math.round((rand() - 0.5) * 18), 100, 235);
+        node.base_thresh = clamp(parentA.base_thresh + Math.round((rand() - 0.5) * 20), 25, 220);
+        node.bypass_thresh = clamp(parentA.bypass_thresh + Math.round((rand() - 0.5) * 20), 95, 230);
         let mask = parentA.ch_mask || 0xFFFF;
-        if (rand() < 0.3) {
+        if (rand() < 0.35) {
           mask ^= 1 << Math.floor(rand() * 16);
           if ((mask & 0xFFFF) === 0) mask = 1 << (node.id & 0xF);
         }
         node.ch_mask = mask & 0xFFFF;
         node.state = 1;
-        node.energy = 60;
+        node.energy = 68;
         node.xp = 0;
         node.complexity = 1;
-        node.monotony = 0;
+        node.monotony = 15;
         node.silent_ticks = 0;
         node.dormant_streak = 0;
         node.age_ticks = 0;
@@ -551,7 +587,7 @@ export function runTickBatch(
 
         geneById.set(node.id, decodeGenome(node.genome));
         for (const e of outBySrc.get(node.id) ?? []) {
-          e.trust = Math.max(18, Math.floor(e.trust * 0.6));
+          e.trust = Math.max(18, Math.floor(e.trust * 0.65));
           e.cooldown = 0;
           dirtyEdgeKeys.add(edgeKey(e));
         }
@@ -564,8 +600,8 @@ export function runTickBatch(
       if (node.state === 0) {
         node.dormant_streak += 1;
         node.energy = clamp(node.energy + 2, 0, 255);
-        node.fitness = clamp(node.fitness - 0.35, -50, 500);
-        const wakeEnergy = 24 + (node.id % 14);
+        node.fitness = clamp(node.fitness - 0.4, -50, 500);
+        const wakeEnergy = 26 + (node.id % 14);
         if (node.energy >= wakeEnergy) {
           node.state = 1;
           node.dormant_streak = 0;
@@ -575,29 +611,45 @@ export function runTickBatch(
       }
 
       node.dormant_streak = 0;
-      node.fitness = clamp(node.fitness + 0.15, -50, 500);
+      node.fitness = clamp(node.fitness + 0.12, -50, 500);
       if (node.drer_bias !== 0) node.drer_bias -= Math.sign(node.drer_bias);
 
       const inPkt = mailbox.get(node.id) ?? 0;
       const startEnergy = node.energy;
       const isNovel = SensorModule.updateMonotony(node, inPkt);
-      const { accept, outPkt, sameClan } = EgoMaskModule.filterAndEmit(
+      const { accept, outPkt, sameClan, specialistHit } = EgoMaskModule.filterAndEmit(
         node,
         gene,
         inPkt,
         isNovel
       );
 
-      let energyDelta = -1;
+      // Calibrated scarcity + evolutionary trade-offs
+      const complexityTax = Math.floor(node.complexity / 3);
+      const loudTax = gene.valShift > 18 ? 1 : 0;
+      let energyDelta = -(biome.upkeep + complexityTax + loudTax);
+
       if (accept) {
-        energyDelta += 4 + Math.floor(gene.coop / 5);
-        node.fitness = clamp(node.fitness + (isNovel ? 1.1 : 0.65), -50, 500);
+        energyDelta += biome.acceptGain;
+        if (isNovel) energyDelta += biome.novelGain;
+        if (specialistHit) energyDelta += 1;
+        node.fitness = clamp(node.fitness + (isNovel ? 1.0 : 0.6) + (specialistHit ? 0.5 : 0), -50, 500);
       }
-      if (inPkt !== 0 && (unpack3(inPkt).flags & FL.OK) !== 0 && accept) {
-        energyDelta += 3;
-        node.fitness = clamp(node.fitness + 0.5, -50, 500);
+      if (inPkt !== 0) {
+        const inp = unpack3(inPkt);
+        if ((inp.flags & FL.OK) !== 0 && accept) {
+          energyDelta += biome.okGain;
+          node.fitness = clamp(node.fitness + (biome.id === 1 ? 0.9 : 0.45), -50, 500);
+          if (inp.op === OP.OBS && (inp.flags & FL.URGENT) !== 0) {
+            energyDelta += 2;
+            node.fitness = clamp(node.fitness + 1.5, -50, 500);
+          }
+        } else if (inp.op === OP.ERR) {
+          energyDelta -= 1;
+          node.fitness = clamp(node.fitness - 0.6, -50, 500);
+        }
       }
-      if (sameClan && accept) node.fitness = clamp(node.fitness + 0.25, -50, 500);
+      if (sameClan && accept) node.fitness = clamp(node.fitness + 0.2, -50, 500);
 
       let outEdges = outBySrc.get(node.id) ?? [];
       let bypassOk = false;
@@ -623,12 +675,18 @@ export function runTickBatch(
           nextMailbox.set(chosen.dst_id, outPkt);
           energyDelta -= chosen.energy_cost;
 
-          const trustGain = 1 + Math.floor(gene.coop / 5);
+          // Real altruism cost: highly cooperative nodes spend extra energy to boost trust
+          let trustGain = 1;
+          if (gene.coop >= 10 && node.energy > 18) {
+            energyDelta -= 1;
+            trustGain = 2;
+            node.fitness = clamp(node.fitness + 0.35, -50, 500);
+          }
           if ((flOut & FL.OK) !== 0) {
             chosen.trust = clamp(chosen.trust + trustGain, 0, 100);
             chosen.weight = clamp(chosen.weight + 2, 0, 255);
           } else if (opOut === OP.ERR) {
-            chosen.trust = clamp(chosen.trust - 5, 0, 100);
+            chosen.trust = clamp(chosen.trust - biome.errTrustDrop, 0, 100);
             chosen.weight = clamp(chosen.weight - 4, 0, 255);
             if (chosen.trust < 15) chosen.cooldown = 4;
           }
@@ -637,14 +695,14 @@ export function runTickBatch(
           uniqueOut.add(outPkt);
           outCount += 1;
           delivered = true;
-          node.fitness = clamp(node.fitness + 0.25, -50, 500);
+          node.fitness = clamp(node.fitness + 0.2, -50, 500);
         }
       }
 
       const blockedContract = outPkt !== 0 && !delivered;
       const boredTrigger =
-        node.monotony >= node.bypass_thresh &&
-        rand() < 0.2 + gene.risk / 40;
+        node.monotony >= Math.min(node.bypass_thresh, 140) &&
+        rand() < 0.22 + gene.risk / 40 + (biome.id === 3 ? 0.1 : 0);
 
       if (blockedContract || boredTrigger) {
         const br = BypassModule.maybeBypass(
@@ -660,7 +718,7 @@ export function runTickBatch(
           if (br.ok) {
             metrics.bypass_ok += 1;
             bypassOk = true;
-            node.fitness = clamp(node.fitness + 2.0, -50, 500);
+            node.fitness = clamp(node.fitness + 1.8, -50, 500);
             if (br.newEdge) {
               edges.push(br.newEdge);
               newEdges.push(br.newEdge);
@@ -696,7 +754,7 @@ export function runTickBatch(
         energyDelta,
         accept || bypassOk
       );
-      if (leveledUp) node.fitness = clamp(node.fitness + 4.5, -50, 500);
+      if (leveledUp) node.fitness = clamp(node.fitness + 4.0, -50, 500);
 
       const pulse = DRERHook.maybeEmit(
         node,

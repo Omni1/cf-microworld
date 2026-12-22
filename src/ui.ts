@@ -4,7 +4,7 @@ export function renderDashboard(): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>cf-microworld v2</title>
+  <title>cf-microworld v3</title>
   <style>
     :root{color-scheme:dark;--bg:#0f1115;--card:#171a21;--line:#262b36;--txt:#e6e9ef;--mut:#8b95a7;--acc:#5b9dff;--ok:#3ecf8e;--warn:#f5a524;--err:#f26d6d}
     *{box-sizing:border-box}
@@ -25,6 +25,7 @@ export function renderDashboard(): string {
     .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
     .stat .k{color:var(--mut);font-size:12px}
     .stat .v{font-size:20px;font-weight:700;margin-top:4px}
+    .stat .s{color:var(--mut);font-size:11px;margin-top:2px}
     .bar{height:8px;background:#0c0e12;border-radius:99px;overflow:hidden;margin-top:8px}
     .bar>div{height:100%;background:var(--ok);width:0%}
     pre{margin:0;white-space:pre-wrap;word-break:break-word;background:#0c0e12;border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.45 ui-monospace,monospace;color:#cdd6f4;max-height:220px;overflow:auto}
@@ -45,8 +46,8 @@ export function renderDashboard(): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>cf-microworld v2</h1>
-  <div class="sub">Эволюционный облачный рой: геном, кланы, поколения, внешние пробы, Летописец</div>
+  <h1>cf-microworld v3</h1>
+  <div class="sub">4 биома · компромиссы цены признаков · Statuspage пробы · Летописец без штампов</div>
 
   <div class="card">
     <div class="row">
@@ -76,6 +77,11 @@ export function renderDashboard(): string {
     </div>
 
     <div class="card">
+      <h2>Биомы (Оазис · Фронтир · Архив · Шторм)</h2>
+      <div class="grid" id="biomesGrid" style="margin-bottom:0"></div>
+    </div>
+
+    <div class="card">
       <h2>Топ-династии (кланы и геном)</h2>
       <div style="overflow:auto">
         <table>
@@ -90,7 +96,7 @@ export function renderDashboard(): string {
       <div class="row" style="margin-bottom:10px">
         <input id="pCh" class="sm" type="number" min="0" max="15" placeholder="ch 0..15">
         <input id="pScout" class="sm" type="number" min="0" max="63" placeholder="узел">
-        <input id="pUrl" type="url" placeholder="https://example.com/health">
+        <input id="pUrl" type="url" placeholder="https://status.epicgames.com/api/v2/summary.json">
         <button id="btnProbeAdd">Сохранить</button>
         <button id="btnProbeSeed">Демо-цели</button>
       </div>
@@ -159,6 +165,21 @@ export function renderDashboard(): string {
     });
   }
 
+  function renderBiomes(list) {
+    const g = $('biomesGrid');
+    g.textContent = '';
+    (list || []).forEach((b) => {
+      const box = document.createElement('div');
+      box.className = 'stat';
+      box.style.background = '#101319';
+      const k = document.createElement('div'); k.className = 'k'; k.textContent = b.label;
+      const v = document.createElement('div'); v.className = 'v'; v.textContent = b.active + '/' + b.total;
+      const s = document.createElement('div'); s.className = 's'; s.textContent = 'E=' + b.avg_energy + ' · скука=' + b.avg_mono;
+      box.appendChild(k); box.appendChild(v); box.appendChild(s);
+      g.appendChild(box);
+    });
+  }
+
   function renderProbes(list) {
     const pt = $('probesTbl');
     pt.textContent = '';
@@ -179,7 +200,7 @@ export function renderDashboard(): string {
       const cSc = document.createElement('td'); cSc.textContent = '#' + p.scout_node; tr.appendChild(cSc);
       const cSt = document.createElement('td');
       cSt.textContent = p.checked_ts ? String(p.last_status || 'ERR') : '—';
-      if (p.checked_ts) cSt.className = p.last_status >= 200 && p.last_status < 300 ? 'ok' : 'err';
+      if (p.checked_ts) cSt.className = p.last_status >= 200 && p.last_status < 300 ? 'ok' : p.last_status === 429 ? 'warn' : 'err';
       tr.appendChild(cSt);
       const cMs = document.createElement('td'); cMs.textContent = p.checked_ts ? String(p.last_ms) : '—'; tr.appendChild(cMs);
       const cTm = document.createElement('td'); cTm.textContent = fmtTime(p.checked_ts); tr.appendChild(cTm);
@@ -208,6 +229,8 @@ export function renderDashboard(): string {
     const used = Number(q.neurons_used || 0);
     $('sAi').textContent = used + ' / 10000' + (q.exhausted ? ' (стоп)' : '');
     $('aiBar').style.width = Math.min(100, (used / 10000) * 100) + '%';
+
+    renderBiomes(d.biomes || []);
 
     const ct = $('clansTbl');
     ct.textContent = '';
