@@ -1,4 +1,4 @@
-import { BIOMES, biomeOf, runTickBatch } from './engine';
+import { BIOMES, biomeOf, computeBiomeFertility, runTickBatch } from './engine';
 import type { EdgeRow, NodeRow, PulseRow } from './engine';
 import {
   deleteProbe,
@@ -12,7 +12,7 @@ import type { EnvStateWithChron } from './chronicler';
 import { renderDashboard } from './ui';
 import { sendNotify } from './notify';
 import { handleTgWebhook, setupTelegramBot } from './tg-bot';
-import { describeGenome } from './genome';
+import { decodeGenome, describeGenome } from './genome';
 
 export interface Env {
   DB: D1Database;
@@ -43,6 +43,7 @@ const EVO_COLUMNS: Array<[string, string]> = [
   ['dormant_streak', 'INTEGER NOT NULL DEFAULT 0'],
   ['fitness', 'REAL NOT NULL DEFAULT 0'],
   ['genome', "TEXT NOT NULL DEFAULT ''"],
+  ['mem4', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 async function ensureEvolutionColumns(db: D1Database): Promise<void> {
@@ -94,7 +95,7 @@ export default {
       return json({
         ok: true,
         service: 'cf-microworld',
-        version: '3.0-biomes',
+        version: '4.0-ecosystem',
         ai_bound: Boolean(env.AI),
         tg_configured: Boolean(env.TG_BOT_TOKEN),
       });
@@ -162,23 +163,36 @@ export default {
     if (url.pathname === '/status' && req.method === 'GET') {
       await ensureEvolutionColumns(env.DB);
       const day = new Date(nowSec * 1000).toISOString().slice(0, 10);
-      const [envRes, metricsRes, nodesAllRes, quotaRes, clansRes, probesRes] = await env.DB.batch([
+      const [envRes, metricsRes, nodesAllRes, quotaRes, clansRes, probesRes, edgesRes, pulsesRes] = await env.DB.batch([
         env.DB.prepare('SELECT * FROM env_state WHERE id = 1'),
-        env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 12'),
-        env.DB.prepare('SELECT id, state, energy, monotony, gen, fitness FROM nodes LIMIT 128'),
+        env.DB.prepare('SELECT * FROM agg_metrics ORDER BY bucket_ts DESC LIMIT 24'),
+        env.DB.prepare('SELECT id, state, energy, complexity, monotony, gen, lineage_id, fitness, genome FROM nodes ORDER BY id ASC LIMIT 128'),
         env.DB.prepare('SELECT * FROM ai_quota WHERE day_utc = ?').bind(day),
         env.DB.prepare('SELECT lineage_id, COUNT(*) AS members, MAX(gen) AS max_gen, ROUND(AVG(fitness),1) AS avg_fit, MIN(genome) AS sample_genome FROM nodes GROUP BY lineage_id ORDER BY members DESC, avg_fit DESC LIMIT 8'),
         env.DB.prepare('SELECT ch, scout_node, url, last_status, last_ms, checked_ts FROM probe_targets ORDER BY ch ASC'),
+        env.DB.prepare('SELECT src_id, dst_id, kind, trust FROM edges WHERE kind = 2 OR trust >= 70 ORDER BY trust DESC LIMIT 120'),
+        env.DB.prepare('SELECT origin_id, signed_amp FROM drer_pulses ORDER BY id DESC LIMIT 24'),
       ]);
-      const nodeRows = (nodesAllRes.results ?? []) as Array<{ id: number; state: number; energy: number; monotony: number; gen: number; fitness: number }>;
+      const nodeRows = (nodesAllRes.results ?? []) as Array<{
+        id: number; state: number; energy: number; complexity: number; monotony: number;
+        gen: number; lineage_id: number; fitness: number; genome: string;
+      }>;
       const maxGen = nodeRows.reduce((m, n) => Math.max(m, Number(n.gen ?? 1)), 1);
       const avgFit = nodeRows.reduce((s, n) => s + Number(n.fitness ?? 0), 0) / Math.max(1, nodeRows.length);
+      const fert = computeBiomeFertility(nodeRows);
       const biomeAgg = BIOMES.map((b) => {
         const list = nodeRows.filter((n) => biomeOf(Number(n.id)).id === b.id);
         const active = list.filter((n) => Number(n.state) === 1).length;
         const avgE = list.reduce((s, n) => s + Number(n.energy), 0) / Math.max(1, list.length);
         const avgM = list.reduce((s, n) => s + Number(n.monotony), 0) / Math.max(1, list.length);
-        return { label: b.label, active, total: list.length, avg_energy: Number(avgE.toFixed(1)), avg_mono: Math.round(avgM) };
+        return {
+          label: b.label,
+          active,
+          total: list.length,
+          avg_energy: Number(avgE.toFixed(1)),
+          avg_mono: Math.round(avgM),
+          fertility: fert[b.id],
+        };
       });
       const clans = (clansRes.results as Array<Record<string, unknown>>).map((c) => ({
         lineage_id: c.lineage_id,
@@ -188,6 +202,22 @@ export default {
         genome: c.sample_genome,
         traits: describeGenome(String(c.sample_genome ?? '')),
       }));
+      const mapNodes = nodeRows.map((n) => [
+        n.id,
+        n.state,
+        n.energy,
+        n.complexity,
+        decodeGenome(String(n.genome ?? '')).hue,
+        n.lineage_id,
+        biomeOf(n.id).id,
+        n.gen,
+      ]);
+      const mapEdges = (edgesRes.results as Array<{ src_id: number; dst_id: number; kind: number; trust: number }>).map((e) => [
+        e.src_id, e.dst_id, e.kind, e.trust,
+      ]);
+      const mapPulses = (pulsesRes.results as Array<{ origin_id: number; signed_amp: number }>).map((p) => [
+        p.origin_id, p.signed_amp,
+      ]);
       return json({
         state: envRes.results[0] ?? null,
         nodes: { nodes_count: nodeRows.length, max_gen: maxGen, avg_fit: Number(avgFit.toFixed(1)) },
@@ -196,6 +226,7 @@ export default {
         probes: probesRes.results ?? [],
         ai_quota_today: quotaRes.results[0] ?? { day_utc: day, neurons_used: 0, calls: 0, exhausted: 0 },
         recent_metrics: metricsRes.results,
+        map: { nodes: mapNodes, edges: mapEdges, pulses: mapPulses },
       });
     }
 
@@ -265,8 +296,11 @@ async function runCycle(
   }
 
   let probed = 0;
+  let scoutsReassigned = 0;
   if (env.ENABLE_PROBES !== 'off') {
-    probed = await ingestScheduledProbes(env.DB, nodes, nowSec);
+    const pr = await ingestScheduledProbes(env.DB, nodes, nowSec);
+    probed = pr.probed;
+    scoutsReassigned = pr.reassigned;
   }
 
   const microTicks = Math.max(1, Math.min(16, Number(env.MICRO_TICKS ?? 8) || 8));
@@ -292,7 +326,7 @@ async function runCycle(
   for (const n of res.dirtyNodes) {
     stmts.push(
       env.DB.prepare(
-        'UPDATE nodes SET state=?, energy=?, xp=?, complexity=?, monotony=?, base_thresh=?, ch_mask=?, bypass_thresh=?, drer_bias=?, last_pkt=?, last_in_pkt=?, inbox_pkt=?, silent_ticks=?, gen=?, parent_id=?, lineage_id=?, age_ticks=?, dormant_streak=?, fitness=?, genome=? WHERE id=?'
+        'UPDATE nodes SET state=?, energy=?, xp=?, complexity=?, monotony=?, base_thresh=?, ch_mask=?, bypass_thresh=?, drer_bias=?, last_pkt=?, last_in_pkt=?, inbox_pkt=?, silent_ticks=?, gen=?, parent_id=?, lineage_id=?, age_ticks=?, dormant_streak=?, fitness=?, genome=?, mem4=? WHERE id=?'
       ).bind(
         n.state,
         n.energy,
@@ -314,6 +348,7 @@ async function runCycle(
         n.dormant_streak,
         Number(n.fitness.toFixed(2)),
         n.genome,
+        n.mem4,
         n.id
       )
     );
@@ -417,6 +452,7 @@ async function runCycle(
     ok: true,
     tick_seq: state.tick_seq,
     probed,
+    scouts_reassigned: scoutsReassigned,
     dirty_nodes: res.dirtyNodes.length,
     dirty_edges: res.dirtyEdges.length,
     new_edges: res.newEdges.length,
@@ -494,7 +530,7 @@ async function buildAndSendReport(
   };
 
   const text = [
-    '[Microworld v3 ' + summary.window_min + 'm] ticks=' + summary.ticks +
+    '[Microworld v4 ' + summary.window_min + 'm] ticks=' + summary.ticks +
       ' | nodes=' + summary.active + '↑/' + summary.dormant + '↓' +
       ' | E=' + summary.avg_energy + ' mono=' + summary.avg_monotony +
       ' div=' + summary.diversity,

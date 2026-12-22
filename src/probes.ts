@@ -1,4 +1,5 @@
 import { FL, OP, clamp, pack3 } from './protocol';
+import { biomeOf } from './engine';
 import type { NodeRow } from './engine';
 
 export interface ProbeRow {
@@ -104,11 +105,20 @@ export async function seedStarterProbes(db: D1Database): Promise<number> {
   return starters.length;
 }
 
+function pickReplacementScout(nodes: NodeRow[], oldScoutId: number): number {
+  const targetBiome = biomeOf(oldScoutId).id;
+  const sameBiome = nodes.filter((n) => n.state === 1 && biomeOf(n.id).id === targetBiome);
+  const pool = sameBiome.length > 0 ? sameBiome : nodes.filter((n) => n.state === 1);
+  if (pool.length === 0) return oldScoutId;
+  pool.sort((a, b) => b.fitness - a.fitness || b.energy - a.energy);
+  return pool[0].id;
+}
+
 export async function ingestScheduledProbes(
   db: D1Database,
   nodes: NodeRow[],
   nowSec: number
-): Promise<number> {
+): Promise<{ probed: number; reassigned: number }> {
   await ensureProbesTable(db);
   const { results } = await db
     .prepare(
@@ -116,25 +126,35 @@ export async function ingestScheduledProbes(
     )
     .all<{ ch: number; scout_node: number; url: string; last_status: number }>();
 
-  if (results.length === 0) return 0;
+  if (results.length === 0) return { probed: 0, reassigned: 0 };
 
   const nodesById = new Map(nodes.map((n) => [n.id, n]));
   const updates: D1PreparedStatement[] = [];
+  let reassigned = 0;
 
   await Promise.all(
     results.map(async (t) => {
       const cleanUrl = unwrapProbeUrl(t.url);
+      let scoutId = t.scout_node;
+      const curScout = nodesById.get(scoutId);
+      if (!curScout || curScout.state === 0) {
+        const nextId = pickReplacementScout(nodes, scoutId);
+        if (nextId !== scoutId) {
+          scoutId = nextId;
+          reassigned += 1;
+        }
+      }
+
       const t0 = Date.now();
       let status = 0;
       let ok = false;
       try {
         const resp = await fetch(cleanUrl, {
-          headers: { 'user-agent': 'cf-microworld/3.0' },
+          headers: { 'user-agent': 'cf-microworld/4.0' },
           signal: AbortSignal.timeout(4000),
         });
         status = resp.status;
         ok = resp.ok;
-        // Inspect Statuspage JSON indicator (Epic/Fortnite, Discord, Twitch)
         if (ok && (resp.headers.get('content-type') ?? '').includes('json')) {
           const body = (await resp.json().catch(() => null)) as {
             status?: { indicator?: string };
@@ -164,21 +184,21 @@ export async function ingestScheduledProbes(
           schemaValid: ok,
           flippedState: t.last_status !== 0 && wasOk !== ok,
         },
-        t.scout_node
+        scoutId
       );
-      const node = nodesById.get(t.scout_node);
+      const node = nodesById.get(scoutId);
       if (node) node.inbox_pkt = pkt;
 
       updates.push(
         db
           .prepare(
-            'UPDATE probe_targets SET url=?, last_status=?, last_ms=?, checked_ts=? WHERE ch=?'
+            'UPDATE probe_targets SET scout_node=?, url=?, last_status=?, last_ms=?, checked_ts=? WHERE ch=?'
           )
-          .bind(cleanUrl, status, latencyMs, nowSec, t.ch)
+          .bind(scoutId, cleanUrl, status, latencyMs, nowSec, t.ch)
       );
     })
   );
 
   if (updates.length > 0) await db.batch(updates);
-  return updates.length;
+  return { probed: updates.length, reassigned };
 }
