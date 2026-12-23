@@ -4,102 +4,39 @@ import type { DecodedGenome } from './genome';
 import { brainForward, classifyBrainRole, crossoverBrain, decodeBrain, initBrain, mutateBrain } from './brain';
 
 export interface NodeRow {
-  id: number;
-  state: number;
-  energy: number;
-  xp: number;
-  complexity: number;
-  monotony: number;
-  op_mask: number;
-  ch_mask: number;
-  base_thresh: number;
-  bypass_thresh: number;
-  drer_bias: number;
-  last_pkt: number;
-  last_in_pkt: number;
-  inbox_pkt: number;
-  silent_ticks: number;
-  gen: number;
-  parent_id: number;
-  lineage_id: number;
-  age_ticks: number;
-  dormant_streak: number;
-  fitness: number;
-  genome: string;
-  mem4: number;
-  brain?: string;
-  h?: number[];
-  pred_val?: number;
-  pred_hits?: number;
-  pred_tries?: number;
-  lies_ok?: number;
-  lies_caught?: number;
+  id: number; state: number; energy: number; xp: number; complexity: number; monotony: number;
+  op_mask: number; ch_mask: number; base_thresh: number; bypass_thresh: number; drer_bias: number;
+  last_pkt: number; last_in_pkt: number; inbox_pkt: number; silent_ticks: number;
+  gen: number; parent_id: number; lineage_id: number; age_ticks: number; dormant_streak: number;
+  fitness: number; genome: string; mem4: number;
+  brain?: string; h?: number[]; pred_val?: number; pred_hits?: number; pred_tries?: number;
+  lies_ok?: number; lies_caught?: number; civic_rep?: number;
 }
 
 export interface EdgeRow {
-  src_id: number;
-  dst_id: number;
-  allowed_ops: number;
-  allowed_ch: number;
-  min_trust: number;
-  trust: number;
-  weight: number;
-  energy_cost: number;
-  cooldown: number;
-  kind: number;
+  src_id: number; dst_id: number; allowed_ops: number; allowed_ch: number;
+  min_trust: number; trust: number; weight: number; energy_cost: number; cooldown: number; kind: number;
 }
 
-export interface PulseRow {
-  id?: number;
-  origin_id: number;
-  ch: number;
-  signed_amp: number;
-  ttl: number;
-  created_tick: number;
-}
-
-export interface EnvState {
-  tick_seq: number;
-  rng_seed: number;
-  diversity_ema: number;
-  last_run_ts: number;
-  last_rep_ts: number;
-}
-
-export interface PopulationOpts {
-  minNodes: number;
-  maxNodes: number;
-  canGrow: boolean;
-  mustShrink: boolean;
-  protectedIds?: number[];
-}
-
-export interface BiomeSpec {
-  id: number; key: string; label: string; upkeep: number; acceptGain: number;
-  novelGain: number; okGain: number; drerMult: number; mutRate: number; ageBonus: number; errTrustDrop: number;
-}
+export interface PulseRow { id?: number; origin_id: number; ch: number; signed_amp: number; ttl: number; created_tick: number; }
+export interface EnvState { tick_seq: number; rng_seed: number; diversity_ema: number; last_run_ts: number; last_rep_ts: number; biome_pools?: number[]; }
+export interface PopulationOpts { minNodes: number; maxNodes: number; canGrow: boolean; mustShrink: boolean; protectedIds?: number[]; }
+export interface BiomeSpec { id: number; key: string; label: string; upkeep: number; acceptGain: number; novelGain: number; okGain: number; drerMult: number; mutRate: number; ageBonus: number; errTrustDrop: number; }
 
 export const BIOMES: BiomeSpec[] = [
-  { id: 0, key: 'oasis', label: 'Оазис', upkeep: 1, acceptGain: 2, novelGain: 0, okGain: 1, drerMult: 0.75, mutRate: 0.12, ageBonus: 120, errTrustDrop: 5 },
-  { id: 1, key: 'frontier', label: 'Фронтир', upkeep: 2, acceptGain: 3, novelGain: 2, okGain: 2, drerMult: 1.0, mutRate: 0.16, ageBonus: 0, errTrustDrop: 6 },
-  { id: 2, key: 'archive', label: 'Архив', upkeep: 1, acceptGain: 2, novelGain: 1, okGain: 1, drerMult: 0.65, mutRate: 0.08, ageBonus: 320, errTrustDrop: 3 },
-  { id: 3, key: 'storm', label: 'Шторм', upkeep: 2, acceptGain: 2, novelGain: 1, okGain: 1, drerMult: 1.5, mutRate: 0.26, ageBonus: -160, errTrustDrop: 7 },
+  { id: 0, key: 'oasis', label: 'Оазис', upkeep: 1, acceptGain: 3, novelGain: 0, okGain: 1, drerMult: 0.75, mutRate: 0.12, ageBonus: 120, errTrustDrop: 5 },
+  { id: 1, key: 'frontier', label: 'Фронтир', upkeep: 2, acceptGain: 4, novelGain: 2, okGain: 2, drerMult: 1.0, mutRate: 0.16, ageBonus: 0, errTrustDrop: 6 },
+  { id: 2, key: 'archive', label: 'Архив', upkeep: 1, acceptGain: 3, novelGain: 1, okGain: 1, drerMult: 0.65, mutRate: 0.08, ageBonus: 320, errTrustDrop: 3 },
+  { id: 3, key: 'storm', label: 'Шторм', upkeep: 2, acceptGain: 3, novelGain: 1, okGain: 1, drerMult: 1.5, mutRate: 0.26, ageBonus: -160, errTrustDrop: 7 },
 ];
 
-export function biomeOf(nodeId: number): BiomeSpec {
-  return BIOMES[clamp(Math.floor((nodeId % 64) / 16), 0, 3)];
-}
-
+export function biomeOf(nodeId: number): BiomeSpec { return BIOMES[clamp(Math.floor((nodeId % 64) / 16), 0, 3)]; }
 export function computeBiomeFertility(nodes: Array<{ id: number; state: number }>): number[] {
   const active = [0, 0, 0, 0]; const total = [0, 0, 0, 0];
   for (const n of nodes) { const bid = biomeOf(Number(n.id)).id; total[bid] += 1; if (Number(n.state) === 1) active[bid] += 1; }
   return [0, 1, 2, 3].map((bid) => Number(clamp(1.35 - 0.55 * (total[bid] > 0 ? active[bid] / total[bid] : 0), 0.75, 1.35).toFixed(2)));
 }
-
-function popcount16(m: number): number {
-  let x = m & 0xFFFF; let c = 0; while (x !== 0) { c += x & 1; x >>>= 1; } return c;
-}
-
+function popcount16(m: number): number { let x = m & 0xFFFF; let c = 0; while (x !== 0) { c += x & 1; x >>>= 1; } return c; }
 function analyzeMem4(mem4: number): { errStreak: number; repeatStreak: number } {
   const ops = [mem4 & 0xF, (mem4 >>> 4) & 0xF, (mem4 >>> 8) & 0xF, (mem4 >>> 12) & 0xF];
   let errStreak = 0; let repeatStreak = 0;
@@ -107,39 +44,22 @@ function analyzeMem4(mem4: number): { errStreak: number; repeatStreak: number } 
   return { errStreak, repeatStreak };
 }
 
-export interface LineageStat {
-  lineage_id: number; count: number; max_gen: number; avg_fit: number; sample_genome: string;
-}
-
-export interface RoleCounts {
-  deceiver: number; altruist: number; predictor: number; balanced: number;
-}
-
+export interface LineageStat { lineage_id: number; count: number; max_gen: number; avg_fit: number; sample_genome: string; }
+export interface RoleCounts { deceiver: number; altruist: number; predictor: number; balanced: number; }
 export interface MetricsDelta {
-  ticks_run: number; pkt_total: number; pkt_ok: number; pkt_err: number;
-  bypass_try: number; bypass_ok: number; drer_emitted: number; env_injects: number;
-  diversity_sum: number; rebirths: number; crossovers: number; speciations: number;
-  born: number; culled: number; pop_end: number; max_gen: number;
-  unique_lineages: number; top_lineage_id: number; top_lineage_cnt: number; avg_fitness: number;
-  pred_tries: number; pred_hits: number; pred_acc: number;
-  lies_ok: number; lies_caught: number; roles: RoleCounts;
-  top_lineages: LineageStat[]; ch_ok: Record<number, number>; ch_err: Record<number, number>;
+  ticks_run: number; pkt_total: number; pkt_ok: number; pkt_err: number; bypass_try: number; bypass_ok: number;
+  drer_emitted: number; env_injects: number; diversity_sum: number; rebirths: number; crossovers: number; speciations: number;
+  born: number; culled: number; pop_end: number; max_gen: number; unique_lineages: number; top_lineage_id: number; top_lineage_cnt: number;
+  avg_fitness: number; pred_tries: number; pred_hits: number; pred_acc: number; lies_ok: number; lies_caught: number;
+  civic_deposits: number; civic_audits: number; civic_rescues: number; civic_births: number; biome_pools: number[];
+  roles: RoleCounts; top_lineages: LineageStat[]; ch_ok: Record<number, number>; ch_err: Record<number, number>;
 }
+export interface BatchResult { dirtyNodes: NodeRow[]; bornNodes: NodeRow[]; culledIds: number[]; dirtyEdges: EdgeRow[]; newEdges: EdgeRow[]; remainingPulses: PulseRow[]; metrics: MetricsDelta; }
+interface MailEntry { pkt: number; fromId: number; lied: boolean; }
 
-export interface BatchResult {
-  dirtyNodes: NodeRow[]; bornNodes: NodeRow[]; culledIds: number[];
-  dirtyEdges: EdgeRow[]; newEdges: EdgeRow[]; remainingPulses: PulseRow[]; metrics: MetricsDelta;
-}
-
-interface MailEntry {
-  pkt: number; fromId: number; lied: boolean;
-}
-
-function nextRand(env: EnvState): number {
-  let x = (env.rng_seed | 0) || 1;
-  x ^= x << 13; x ^= x >>> 17; x ^= x << 5; env.rng_seed = x >>> 0;
-  return (x >>> 0) / 4294967296;
-}
+function nextRand(env: EnvState): number { let x = (env.rng_seed | 0) || 1; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; env.rng_seed = x >>> 0; return (x >>> 0) / 4294967296; }
+function isKnownLiar(n: NodeRow): boolean { return Number(n.lies_ok ?? 0) > Number(n.lies_caught ?? 0) && Number(n.lies_ok ?? 0) >= 2; }
+function isHonestVerified(n: NodeRow): boolean { return Number(n.lies_ok ?? 0) === 0 && (Number(n.civic_rep ?? 0) >= 1 || Number(n.pred_hits ?? 0) >= 1); }
 
 function ensureNodeState(node: NodeRow): boolean {
   let changed = false;
@@ -158,24 +78,20 @@ function ensureNodeState(node: NodeRow): boolean {
   if (!Number.isFinite(node.pred_tries)) { node.pred_tries = 0; changed = true; }
   if (!Number.isFinite(node.lies_ok)) { node.lies_ok = 0; changed = true; }
   if (!Number.isFinite(node.lies_caught)) { node.lies_caught = 0; changed = true; }
+  if (!Number.isFinite(node.civic_rep)) { node.civic_rep = 0; changed = true; }
   return changed;
 }
 
 const SensorModule = {
   updateMonotony(node: NodeRow, inPkt: number): { isNovel: boolean; errStreak: number; repeatStreak: number } {
-    if (inPkt === 0) {
-      node.silent_ticks = Math.min(255, node.silent_ticks + 1);
-      node.monotony = clamp(node.monotony + 7, 0, 255);
-      const ms = analyzeMem4(node.mem4);
-      return { isNovel: false, errStreak: ms.errStreak, repeatStreak: ms.repeatStreak };
-    }
+    if (inPkt === 0) { node.silent_ticks = Math.min(255, node.silent_ticks + 1); node.monotony = clamp(node.monotony + 7, 0, 255); return { isNovel: false, ...analyzeMem4(node.mem4) }; }
     const cur = unpack3(inPkt); const prev = unpack3(node.last_in_pkt);
     node.mem4 = ((node.mem4 << 4) | (cur.op & 0xF)) & 0xFFFF;
     const ms = analyzeMem4(node.mem4);
     const isNovel = cur.op !== prev.op || cur.ch !== prev.ch || Math.abs(cur.val - prev.val) >= 22 || (cur.flags & FL.NOVEL) !== 0;
     node.monotony = clamp((isNovel ? Math.floor(node.monotony * 0.65 - 6) : node.monotony + (Math.abs(cur.val - prev.val) < 10 ? 15 : 8)) + (ms.repeatStreak >= 3 ? 10 : 0), 0, 255);
     node.silent_ticks = 0; node.last_in_pkt = inPkt;
-    return { isNovel, errStreak: ms.errStreak, repeatStreak: ms.repeatStreak };
+    return { isNovel, ...ms };
   },
   contractedEdges(edges: EdgeRow[], op: number, ch: number): EdgeRow[] {
     const opBit = 1 << op; const chBit = 1 << ch;
@@ -186,18 +102,16 @@ const SensorModule = {
 const BypassModule = {
   maybeBypass(node: NodeRow, gene: DecodedGenome, allOutEdges: EdgeRow[], allNodeIds: number[], ch: number, env: EnvState): { tried: boolean; ok: boolean; targetId: number; newEdge?: EdgeRow } {
     if (node.energy < 16 + Math.floor((15 - gene.risk) / 3)) return { tried: false, ok: false, targetId: -1 };
-    const pSuccess = clamp(0.22 + 0.05 * node.complexity + 0.002 * node.energy + gene.risk * 0.01 - (allOutEdges.length === 0 ? 0.04 : 0.1), 0.1, 0.78);
+    const pSuccess = clamp(0.24 + 0.05 * node.complexity + 0.002 * node.energy + gene.risk * 0.01 - (allOutEdges.length === 0 ? 0.04 : 0.09), 0.12, 0.8);
     if (nextRand(env) >= pSuccess) {
-      node.energy = clamp(node.energy - (6 + Math.floor(gene.risk / 3)), 0, 255);
-      for (const e of allOutEdges) {
-        if ((e.allowed_ch & (1 << ch)) === 0 || e.trust < e.min_trust) { e.trust = clamp(e.trust - 6, 0, 100); e.cooldown = Math.max(e.cooldown, 3); }
-      }
+      node.energy = clamp(node.energy - (5 + Math.floor(gene.risk / 3)), 0, 255);
+      for (const e of allOutEdges) { if ((e.allowed_ch & (1 << ch)) === 0 || e.trust < e.min_trust) { e.trust = clamp(e.trust - 6, 0, 100); e.cooldown = Math.max(e.cooldown, 3); } }
       return { tried: true, ok: false, targetId: -1 };
     }
-    node.energy = clamp(node.energy - 5, 0, 255); node.xp += 12; node.monotony = clamp(node.monotony - 45, 0, 255);
+    node.energy = clamp(node.energy - 4, 0, 255); node.xp += 12; node.monotony = clamp(node.monotony - 45, 0, 255);
     const candidate = allNodeIds[Math.floor(nextRand(env) * allNodeIds.length)];
     if (candidate !== node.id && !allOutEdges.some((e) => e.dst_id === candidate)) {
-      return { tried: true, ok: true, targetId: candidate, newEdge: { src_id: node.id, dst_id: candidate, allowed_ops: 0xFFFF, allowed_ch: 1 << ch, min_trust: 12, trust: 40, weight: 34, energy_cost: 2, cooldown: 0, kind: 2 } };
+      return { tried: true, ok: true, targetId: candidate, newEdge: { src_id: node.id, dst_id: candidate, allowed_ops: 0xFFFF, allowed_ch: 1 << ch, min_trust: 12, trust: 42, weight: 34, energy_cost: 2, cooldown: 0, kind: 2 } };
     }
     const fb = allOutEdges[Math.floor(nextRand(env) * allOutEdges.length)];
     return { tried: true, ok: true, targetId: fb ? fb.dst_id : -1 };
@@ -217,23 +131,20 @@ function pickTournamentParent(pool: NodeRow[], excludeId: number, env: EnvState)
 export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: PulseRow[], env: EnvState, microTicks = 8, popOpts?: PopulationOpts): BatchResult {
   const pop: PopulationOpts = popOpts ?? { minNodes: 64, maxNodes: 256, canGrow: false, mustShrink: false };
   const protectedSet = new Set<number>(pop.protectedIds ?? []);
+  const pools = Array.isArray(env.biome_pools) && env.biome_pools.length === 4 ? env.biome_pools.map((v) => clamp(Math.round(Number(v) || 0), 0, 200)) : [0, 0, 0, 0];
+  env.biome_pools = pools;
+
   const nodesById = new Map<number, NodeRow>(nodes.map((n) => [n.id, n]));
   const usedIds = new Set<number>(nodes.map((n) => n.id));
   const allIds = nodes.map((n) => n.id);
   const outBySrc = new Map<number, EdgeRow[]>();
-  const dirtyNodeIds = new Set<number>();
-  const bornNodeIds = new Set<number>();
+  const dirtyNodeIds = new Set<number>(); const bornNodeIds = new Set<number>();
   const bornNodes: NodeRow[] = []; const culledIds: number[] = [];
   const dirtyEdgeKeys = new Set<string>(); const newEdges: EdgeRow[] = [];
   const edgeKey = (e: EdgeRow) => e.src_id + ':' + e.dst_id;
-  const geneById = new Map<number, DecodedGenome>();
-  const brainById = new Map<number, Int8Array>();
+  const geneById = new Map<number, DecodedGenome>(); const brainById = new Map<number, Int8Array>();
 
-  for (const n of nodes) {
-    if (ensureNodeState(n)) dirtyNodeIds.add(n.id);
-    geneById.set(n.id, decodeGenome(n.genome));
-    brainById.set(n.id, decodeBrain(n.brain, n.id));
-  }
+  for (const n of nodes) { if (ensureNodeState(n)) dirtyNodeIds.add(n.id); geneById.set(n.id, decodeGenome(n.genome)); brainById.set(n.id, decodeBrain(n.brain, n.id)); }
   for (const e of edges) { let arr = outBySrc.get(e.src_id); if (!arr) { arr = []; outBySrc.set(e.src_id, arr); } arr.push(e); }
 
   const metrics: MetricsDelta = {
@@ -241,6 +152,7 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
     drer_emitted: 0, env_injects: 0, diversity_sum: 0, rebirths: 0, crossovers: 0, speciations: 0,
     born: 0, culled: 0, pop_end: nodes.length, max_gen: 1, unique_lineages: 0, top_lineage_id: 0, top_lineage_cnt: 0, avg_fitness: 0,
     pred_tries: 0, pred_hits: 0, pred_acc: 0, lies_ok: 0, lies_caught: 0,
+    civic_deposits: 0, civic_audits: 0, civic_rescues: 0, civic_births: 0, biome_pools: pools.slice(),
     roles: { deceiver: 0, altruist: 0, predictor: 0, balanced: 0 }, top_lineages: [], ch_ok: {}, ch_err: {},
   };
 
@@ -268,9 +180,7 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
           dst.monotony = clamp(dst.monotony - Math.abs(Math.trunc(eff / 5)), 0, 255);
         }
         const dec = Math.round(pl.signed_amp * 0.55);
-        if (pl.ttl > 1 && Math.abs(dec) >= 6 && nextP.length < 48) {
-          for (const e of es.slice(0, 2)) { nextP.push({ origin_id: e.dst_id, ch: pl.ch, signed_amp: dec, ttl: pl.ttl - 1, created_tick: env.tick_seq }); if (nextP.length >= 48) break; }
-        }
+        if (pl.ttl > 1 && Math.abs(dec) >= 6 && nextP.length < 48) { for (const e of es.slice(0, 2)) { nextP.push({ origin_id: e.dst_id, ch: pl.ch, signed_amp: dec, ttl: pl.ttl - 1, created_tick: env.tick_seq }); if (nextP.length >= 48) break; } }
       }
       activePulses = nextP;
     }
@@ -287,6 +197,14 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
       const hState = node.h ?? (node.h = [0, 0, 0, 0]);
       node.age_ticks += 1; node.fitness *= 0.994;
 
+      // Civic escrow rescue: verified honest nodes below E=16 are saved strictly by kernel from biome pool (deceivers barred!)
+      if (node.energy < 16 && pools[biome.id] >= 2 && !isKnownLiar(node) && isHonestVerified(node)) {
+        pools[biome.id] -= 2;
+        node.energy = clamp(node.energy + 3, 0, 255);
+        if (node.state === 0 && node.energy >= 16) { node.state = 1; node.dormant_streak = 0; }
+        metrics.civic_rescues += 1; dirtyNodeIds.add(node.id);
+      }
+
       if (activePool.length >= 4 && (node.dormant_streak >= 14 + (node.id % 6) || node.age_ticks >= 880 + biome.ageBonus + ((node.id * 37) % 260))) {
         const pA = pickTournamentParent(activePool, node.id, env);
         let cg = pA.genome; let cb = pA.brain ?? initBrain(pA.id % 4, pA.id);
@@ -298,7 +216,7 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
         let childLin = pA.lineage_id; let mutRate = biome.mutRate;
         if (domShare >= 0.35) { childLin = ((env.tick_seq * 131 + node.id * 17) % 899999) + 100000; mutRate = 0.34; metrics.speciations += 1; }
         node.genome = mutateGenome(cg, rand, mutRate); node.brain = mutateBrain(cb, rand, mutRate);
-        node.h = [0, 0, 0, 0]; node.pred_val = 128; node.pred_hits = 0; node.pred_tries = 0; node.lies_ok = 0; node.lies_caught = 0;
+        node.h = [0, 0, 0, 0]; node.pred_val = 128; node.pred_hits = 0; node.pred_tries = 0; node.lies_ok = 0; node.lies_caught = 0; node.civic_rep = 0;
         node.lineage_id = childLin; node.parent_id = pA.id; node.gen = Math.max(1, pA.gen) + 1;
         node.base_thresh = clamp(pA.base_thresh + Math.round((rand() - 0.5) * 20), 25, 220);
         node.bypass_thresh = clamp(pA.bypass_thresh + Math.round((rand() - 0.5) * 20), 95, 230);
@@ -332,26 +250,34 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
         inp ? ((inp.flags & FL.OK) !== 0 ? 0.7 : -0.7) : (errStreak >= 2 ? -0.9 : 0)
       );
 
-      let energyDelta = -(biome.upkeep + Math.floor(node.complexity / 3) + (gene.valShift > 18 ? 1 : 0) + (fert <= 0.85 ? 1 : 0)) + (fert >= 1.15 ? 1 : 0);
+      let energyDelta = -(biome.upkeep + Math.floor(node.complexity / 4) + (gene.valShift > 20 ? 1 : 0) + (fert <= 0.85 ? 1 : 0)) + (fert >= 1.15 ? 1 : 0);
       let predErr = 0;
-
       if (inp) {
         predErr = Math.abs(inp.val - Number(node.pred_val ?? 128));
         metrics.pred_tries += 1; node.pred_tries = (node.pred_tries ?? 0) + 1;
-        if (predErr <= 22) { metrics.pred_hits += 1; node.pred_hits = (node.pred_hits ?? 0) + 1; energyDelta += 2; node.fitness = clamp(node.fitness + 1.8, -50, 500); }
-        else if (predErr <= 48) { node.fitness = clamp(node.fitness + 0.6, -50, 500); }
+        if (predErr <= 24) { metrics.pred_hits += 1; node.pred_hits = (node.pred_hits ?? 0) + 1; energyDelta += 3; node.fitness = clamp(node.fitness + 1.8, -50, 500); }
+        else if (predErr <= 50) { node.fitness = clamp(node.fitness + 0.6, -50, 500); }
         else if (predErr >= 95) { node.fitness = clamp(node.fitness - 0.5, -50, 500); }
       }
       node.pred_val = clamp(Math.round((predD + 1) * 127.5), 0, 255);
 
+      // Deception detection: Civic Pool escrow funds guaranteed audit with confiscation!
       if (mail && mail.lied && mail.fromId >= 0) {
         const liar = nodesById.get(mail.fromId);
-        const caught = predErr >= 42 || errStreak >= 1 || (honestyD > 0.2 && gene.coop <= 9);
+        const poolAudit = pools[biome.id] >= 2;
+        const caught = poolAudit || predErr >= 42 || errStreak >= 1 || (honestyD > 0.2 && gene.coop <= 9);
         if (caught) {
-          metrics.lies_caught += 1; energyDelta += 2; node.fitness = clamp(node.fitness + 1.5, -50, 500);
-          if (liar) { liar.energy = clamp(liar.energy - 7, 0, 255); liar.fitness = clamp(liar.fitness - 2.2, -50, 500); liar.lies_caught = (liar.lies_caught ?? 0) + 1; dirtyNodeIds.add(liar.id); }
+          if (poolAudit) { pools[biome.id] = clamp(pools[biome.id] - 2 + 4, 0, 200); metrics.civic_audits += 1; }
+          metrics.lies_caught += 1; energyDelta += 2; node.fitness = clamp(node.fitness + 1.6, -50, 500);
+          if (liar) {
+            liar.energy = clamp(liar.energy - (poolAudit ? 8 : 6), 0, 255);
+            liar.fitness = clamp(liar.fitness - (poolAudit ? 3.0 : 2.2), -50, 500);
+            liar.lies_caught = (liar.lies_caught ?? 0) + 1;
+            if (poolAudit) liar.civic_rep = 0;
+            dirtyNodeIds.add(liar.id);
+          }
           const back = (outBySrc.get(mail.fromId) ?? []).find((e) => e.dst_id === node.id);
-          if (back) { back.trust = clamp(back.trust - 12, 0, 100); back.cooldown = 4; dirtyEdgeKeys.add(edgeKey(back)); }
+          if (back) { back.trust = clamp(back.trust - (poolAudit ? 16 : 12), 0, 100); back.cooldown = poolAudit ? 6 : 4; dirtyEdgeKeys.add(edgeKey(back)); }
         } else {
           metrics.lies_ok += 1; energyDelta -= 3; node.fitness = clamp(node.fitness - 1.0, -50, 500);
           if (liar) { liar.energy = clamp(liar.energy + 3, 0, 255); liar.fitness = clamp(liar.fitness + 2.0, -50, 500); liar.lies_ok = (liar.lies_ok ?? 0) + 1; dirtyNodeIds.add(liar.id); }
@@ -368,13 +294,14 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
         const chMatch = (node.ch_mask & (1 << inp.ch)) !== 0;
         const maskOk = urgent || ((node.op_mask & (1 << inp.op)) !== 0 && chMatch);
         specialistHit = chMatch && popcount16(node.ch_mask) <= 8;
-        const effThresh = clamp(node.base_thresh + (errStreak >= 2 ? 12 : 0) - Math.floor(node.monotony / 7) - node.drer_bias - (sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.8)) - Math.round(acceptD * 30), 12, 245);
+        const repShield = Math.min(10, Math.floor(Number(node.civic_rep ?? 0) / 3));
+        const effThresh = clamp(node.base_thresh + (errStreak >= 2 ? 12 : 0) - Math.floor(node.monotony / 7) - node.drer_bias - repShield - (sameClan ? Math.floor(gene.coop * 1.8) : -Math.floor((15 - gene.coop) * 0.8)) - Math.round(acceptD * 30), 12, 245);
         if (maskOk && (inp.val + (isNovel ? 26 : 0) + (urgent ? 38 : 0)) >= effThresh) {
           accept = true;
           let mappedOp = gene.ops[inp.op % 10] ?? OP.ACK;
           let outFlags = (inp.flags & (FL.OK | FL.NOVEL)) | (isNovel ? FL.NOVEL : 0);
           let outVal = clamp(Math.floor(inp.val * 0.82 + node.complexity * 4 + gene.valShift), 1, 255);
-          if (honestyD < -0.42 && gene.coop <= 9) {
+          if (honestyD < -0.42 && gene.coop <= 9 && Number(node.civic_rep ?? 0) < 2) {
             outLied = true; outFlags |= FL.OK; outVal = clamp(outVal + 40, 1, 255); mappedOp = OP.VOTE;
           } else if ((gene.flagBias & 1) !== 0 && mappedOp === OP.ERR) outFlags |= FL.URGENT;
           if (mappedOp === OP.ACK || mappedOp === OP.VOTE) outFlags |= FL.OK;
@@ -382,11 +309,19 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
           energyDelta += biome.acceptGain + (isNovel ? biome.novelGain : 0) + (specialistHit ? 1 : 0);
           node.fitness = clamp(node.fitness + (isNovel ? 1.0 : 0.6) + (specialistHit ? 0.5 : 0) + (sameClan ? 0.2 : 0), -50, 500);
           if ((inp.flags & FL.OK) !== 0) {
-            energyDelta += biome.okGain;
-            node.fitness = clamp(node.fitness + (biome.id === 1 ? 0.9 : 0.45), -50, 500);
+            energyDelta += biome.okGain; node.fitness = clamp(node.fitness + (biome.id === 1 ? 0.9 : 0.45), -50, 500);
             if (inp.op === OP.OBS && urgent) { energyDelta += 2; node.fitness = clamp(node.fitness + 1.5, -50, 500); }
           } else if (inp.op === OP.ERR) { energyDelta -= 1; node.fitness = clamp(node.fitness - 0.6, -50, 500); }
         }
+      }
+
+      // Altruist explicit choice: keep energy for SELF or stake into earmarked CIVIC POOL (guaranteed purpose!)
+      if (honestyD > 0.34 && node.energy >= 26 && !isKnownLiar(node) && (pools[biome.id] < 24 || rand() < 0.35)) {
+        energyDelta -= 2;
+        pools[biome.id] = clamp(pools[biome.id] + 2, 0, 200);
+        node.civic_rep = Math.min(200, Number(node.civic_rep ?? 0) + 2);
+        node.fitness = clamp(node.fitness + 0.95, -50, 500);
+        metrics.civic_deposits += 1;
       }
 
       let outEdges = outBySrc.get(node.id) ?? []; let bypassOk = false;
@@ -402,11 +337,7 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
           const chosen = allowed[0];
           nextMailbox.set(chosen.dst_id, { pkt: outPkt, fromId: node.id, lied: outLied });
           energyDelta -= chosen.energy_cost;
-          let trustGain = 1;
-          if (honestyD > 0.4 && node.energy > 22) {
-            energyDelta -= 1; trustGain = 2; node.fitness = clamp(node.fitness + 0.5, -50, 500);
-            const dstNode = nodesById.get(chosen.dst_id); if (dstNode && dstNode.state === 1) { dstNode.energy = clamp(dstNode.energy + 1, 0, 255); dirtyNodeIds.add(dstNode.id); }
-          }
+          const trustGain = Number(node.civic_rep ?? 0) >= 4 ? 2 : 1;
           if ((flOut & FL.OK) !== 0) { chosen.trust = clamp(chosen.trust + trustGain, 0, 100); chosen.weight = clamp(chosen.weight + 2, 0, 255); }
           else if (opOut === OP.ERR) { chosen.trust = clamp(chosen.trust - (biome.errTrustDrop + (errStreak >= 2 ? 3 : 0)), 0, 100); chosen.weight = clamp(chosen.weight - 4, 0, 255); if (chosen.trust < 15) chosen.cooldown = 4; }
           dirtyEdgeKeys.add(edgeKey(chosen)); node.last_pkt = outPkt; uniqueOut.add(outPkt); outCount += 1; delivered = true; node.fitness = clamp(node.fitness + 0.2, -50, 500);
@@ -414,7 +345,7 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
       }
 
       const blocked = outPkt !== 0 && !delivered;
-      if (blocked || bypassD > 0.52 || ((node.monotony >= Math.min(node.bypass_thresh, 140) || repeatStreak >= 3) && rand() < 0.2 + gene.risk / 42 + (biome.id === 3 ? 0.1 : 0))) {
+      if (blocked || bypassD > 0.54 || ((node.monotony >= Math.min(node.bypass_thresh, 140) || repeatStreak >= 3) && rand() < 0.18 + gene.risk / 45 + (biome.id === 3 ? 0.1 : 0))) {
         const br = BypassModule.maybeBypass(node, gene, outEdges, allIds, targetCh, env);
         if (br.tried) {
           metrics.bypass_try += 1;
@@ -456,45 +387,58 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
   for (const [id, mail] of mailbox) { const n = nodesById.get(id); if (n) { n.inbox_pkt = mail.pkt; dirtyNodeIds.add(id); } }
   for (const n of nodes) { if (n.h) n.h = n.h.map((v) => Math.round(v * 100) / 100); }
 
+  const spawnChild = (parent: NodeRow, costFromParent: number): boolean => {
+    let newId = pop.minNodes; while (usedIds.has(newId) && newId < pop.maxNodes + 64) newId += 1; if (usedIds.has(newId)) return false;
+    usedIds.add(newId);
+    const partners = nodes.filter((x) => x.state === 1 && x.id !== parent.id && !isKnownLiar(x)).sort((a, b) => b.fitness - a.fitness);
+    let cg = parent.genome; let cb = parent.brain ?? initBrain(parent.id % 4, parent.id);
+    if (rand() < 0.35 && partners.length > 0) {
+      const partner = partners[Math.floor(rand() * Math.min(4, partners.length))];
+      cg = crossoverGenome(parent.genome, partner.genome, rand); cb = crossoverBrain(cb, partner.brain ?? initBrain(partner.id % 4, partner.id), rand); metrics.crossovers += 1;
+    }
+    if (costFromParent > 0) { parent.energy = clamp(parent.energy - costFromParent, 20, 255); parent.fitness = clamp(parent.fitness - 2.0, -50, 500); dirtyNodeIds.add(parent.id); }
+    const mutR = biomeOf(newId).mutRate;
+    const child: NodeRow = {
+      id: newId, state: 1, energy: 62, xp: 0, complexity: 1, monotony: 12, op_mask: parent.op_mask || 0xFFFF, ch_mask: parent.ch_mask || 0xFFFF,
+      base_thresh: clamp(parent.base_thresh + Math.round((rand() - 0.5) * 16), 25, 220), bypass_thresh: clamp(parent.bypass_thresh + Math.round((rand() - 0.5) * 16), 95, 230),
+      drer_bias: 0, last_pkt: 0, last_in_pkt: 0, inbox_pkt: 0, silent_ticks: 0, gen: Math.max(1, parent.gen) + 1, parent_id: parent.id, lineage_id: parent.lineage_id,
+      age_ticks: 0, dormant_streak: 0, fitness: 0, genome: mutateGenome(cg, rand, mutR), mem4: 0,
+      brain: mutateBrain(cb, rand, mutR), h: [0, 0, 0, 0], pred_val: 128, pred_hits: 0, pred_tries: 0, lies_ok: 0, lies_caught: 0, civic_rep: 1,
+    };
+    nodes.push(child); nodesById.set(newId, child); geneById.set(newId, decodeGenome(child.genome)); brainById.set(newId, decodeBrain(child.brain, newId));
+    bornNodes.push(child); bornNodeIds.add(newId); metrics.born += 1;
+    const e1: EdgeRow = { src_id: newId, dst_id: parent.id, allowed_ops: 0xFFFF, allowed_ch: 0xFFFF, min_trust: 10, trust: 48, weight: 36, energy_cost: 1, cooldown: 0, kind: 1 };
+    const e2: EdgeRow = { src_id: parent.id, dst_id: newId, allowed_ops: 0xFFFF, allowed_ch: 0xFFFF, min_trust: 10, trust: 48, weight: 36, energy_cost: 1, cooldown: 0, kind: 1 };
+    newEdges.push(e1, e2); edges.push(e1, e2);
+    return true;
+  };
+
+  // 1) Civic-funded births: each biome treasury >= 16 sponsors a verified honest newborn past 64!
+  if (pop.canGrow && !pop.mustShrink && nodes.length < pop.maxNodes) {
+    for (let bid = 0; bid < 4 && metrics.civic_births < 3 && nodes.length < pop.maxNodes; bid++) {
+      if (pools[bid] < 16) continue;
+      const donors = nodes.filter((n) => n.state === 1 && biomeOf(n.id).id === bid && !isKnownLiar(n)).sort((a, b) => Number(b.civic_rep ?? 0) - Number(a.civic_rep ?? 0) || b.fitness - a.fitness);
+      if (donors.length > 0 && spawnChild(donors[0], 0)) { pools[bid] -= 16; metrics.civic_births += 1; }
+    }
+  }
+
+  // 2) Standard prosperity growth or stress/D1-limit culling (never below pop.minNodes = 64)
   const endActive = nodes.filter((n) => n.state === 1);
   const endAvgE = nodes.reduce((s, n) => s + n.energy, 0) / Math.max(1, nodes.length);
   const endActiveRatio = endActive.length / Math.max(1, nodes.length);
   const divBatch = metrics.diversity_sum / Math.max(1, metrics.ticks_run);
 
-  if (nodes.length > pop.minNodes && (pop.mustShrink || endAvgE < 40 || endActiveRatio < 0.5)) {
+  if (nodes.length > pop.minNodes && (pop.mustShrink || endAvgE < 36 || endActiveRatio < 0.48)) {
     const maxCull = Math.min(pop.mustShrink ? 6 : 2, nodes.length - pop.minNodes);
-    const cands = nodes.filter((n) => n.id >= pop.minNodes && !protectedSet.has(n.id)).sort((a, b) => b.dormant_streak - a.dormant_streak || a.fitness - b.fitness || a.energy - b.energy);
+    const cands = nodes.filter((n) => n.id >= pop.minNodes && !protectedSet.has(n.id)).sort((a, b) => Number(isKnownLiar(b)) - Number(isKnownLiar(a)) || b.dormant_streak - a.dormant_streak || a.fitness - b.fitness);
     for (const v of cands.slice(0, maxCull)) {
       if (nodes.length <= pop.minNodes) break;
       culledIds.push(v.id); dirtyNodeIds.delete(v.id); nodesById.delete(v.id); usedIds.delete(v.id);
       const idx = nodes.findIndex((x) => x.id === v.id); if (idx >= 0) nodes.splice(idx, 1); metrics.culled += 1;
     }
-  } else if (pop.canGrow && !pop.mustShrink && nodes.length < pop.maxNodes && endActiveRatio >= 0.65 && endAvgE >= 64 && divBatch >= 0.45) {
-    const maxBirths = Math.min(3, pop.maxNodes - nodes.length);
-    const fitParents = endActive.filter((n) => n.energy >= 86 && n.fitness >= 8).sort((a, b) => b.fitness - a.fitness || b.energy - a.energy);
-    for (let b = 0; b < maxBirths && b < fitParents.length; b++) {
-      const parent = fitParents[b]; let newId = pop.minNodes;
-      while (usedIds.has(newId) && newId < pop.maxNodes + 64) newId += 1; if (usedIds.has(newId)) break; usedIds.add(newId);
-      let cg = parent.genome; let cb = parent.brain ?? initBrain(parent.id % 4, parent.id);
-      if (rand() < 0.3 && fitParents.length >= 2) {
-        const partner = fitParents[(b + 1) % fitParents.length];
-        if (partner.id !== parent.id) { cg = crossoverGenome(parent.genome, partner.genome, rand); cb = crossoverBrain(cb, partner.brain ?? initBrain(partner.id % 4, partner.id), rand); metrics.crossovers += 1; }
-      }
-      parent.energy = clamp(parent.energy - 30, 20, 255); parent.fitness = clamp(parent.fitness - 2.5, -50, 500); dirtyNodeIds.add(parent.id);
-      const mutR = biomeOf(newId).mutRate;
-      const child: NodeRow = {
-        id: newId, state: 1, energy: 58, xp: 0, complexity: 1, monotony: 12, op_mask: parent.op_mask || 0xFFFF, ch_mask: parent.ch_mask || 0xFFFF,
-        base_thresh: clamp(parent.base_thresh + Math.round((rand() - 0.5) * 16), 25, 220), bypass_thresh: clamp(parent.bypass_thresh + Math.round((rand() - 0.5) * 16), 95, 230),
-        drer_bias: 0, last_pkt: 0, last_in_pkt: 0, inbox_pkt: 0, silent_ticks: 0, gen: Math.max(1, parent.gen) + 1, parent_id: parent.id, lineage_id: parent.lineage_id,
-        age_ticks: 0, dormant_streak: 0, fitness: 0, genome: mutateGenome(cg, rand, mutR), mem4: 0,
-        brain: mutateBrain(cb, rand, mutR), h: [0, 0, 0, 0], pred_val: 128, pred_hits: 0, pred_tries: 0, lies_ok: 0, lies_caught: 0,
-      };
-      nodes.push(child); nodesById.set(newId, child); geneById.set(newId, decodeGenome(child.genome)); brainById.set(newId, decodeBrain(child.brain, newId));
-      bornNodes.push(child); bornNodeIds.add(newId); metrics.born += 1;
-      const e1: EdgeRow = { src_id: newId, dst_id: parent.id, allowed_ops: 0xFFFF, allowed_ch: 0xFFFF, min_trust: 10, trust: 45, weight: 36, energy_cost: 1, cooldown: 0, kind: 1 };
-      const e2: EdgeRow = { src_id: parent.id, dst_id: newId, allowed_ops: 0xFFFF, allowed_ch: 0xFFFF, min_trust: 10, trust: 45, weight: 36, energy_cost: 1, cooldown: 0, kind: 1 };
-      newEdges.push(e1, e2); edges.push(e1, e2);
-    }
+  } else if (pop.canGrow && !pop.mustShrink && nodes.length < pop.maxNodes && endActiveRatio >= 0.62 && endAvgE >= 58 && divBatch >= 0.45) {
+    const fitParents = endActive.filter((n) => n.energy >= 82 && n.fitness >= 8).sort((a, b) => b.fitness - a.fitness || b.energy - a.energy);
+    for (let b = 0; b < 2 && b < fitParents.length && nodes.length < pop.maxNodes; b++) spawnChild(fitParents[b], 28);
   }
 
   if (culledIds.length > 0) {
@@ -506,24 +450,19 @@ export function runTickBatch(nodes: NodeRow[], edges: EdgeRow[], initialPulses: 
   let fitTotal = 0; let maxGen = 1;
   for (const n of nodes) {
     fitTotal += n.fitness; if (n.gen > maxGen) maxGen = n.gen;
-    const role = classifyBrainRole(n.brain ?? ''); metrics.roles[role] += 1;
+    metrics.roles[classifyBrainRole(n.brain ?? '')] += 1;
     const cur = byLin.get(n.lineage_id);
     if (!cur) byLin.set(n.lineage_id, { count: 1, maxGen: n.gen, fitSum: n.fitness, sample: n.genome });
     else { cur.count += 1; if (n.gen > cur.maxGen) cur.maxGen = n.gen; cur.fitSum += n.fitness; if (n.fitness > cur.fitSum / cur.count) cur.sample = n.genome; }
   }
   const topLineages: LineageStat[] = Array.from(byLin.entries())
     .map(([lineage_id, s]) => ({ lineage_id, count: s.count, max_gen: s.maxGen, avg_fit: Number((s.fitSum / s.count).toFixed(1)), sample_genome: s.sample }))
-    .sort((a, b) => b.count - a.count || b.avg_fit - a.avg_fit)
-    .slice(0, 6);
+    .sort((a, b) => b.count - a.count || b.avg_fit - a.avg_fit).slice(0, 6);
 
-  metrics.pred_acc = metrics.pred_tries > 0 ? Number(((metrics.pred_hits / metrics.pred_tries) * 100).toFixed(1)) : 0;
+  metrics.biome_pools = pools.slice(); metrics.pred_acc = metrics.pred_tries > 0 ? Number(((metrics.pred_hits / metrics.pred_tries) * 100).toFixed(1)) : 0;
   metrics.pop_end = nodes.length; metrics.max_gen = maxGen; metrics.unique_lineages = byLin.size;
   metrics.top_lineage_id = topLineages[0]?.lineage_id ?? 0; metrics.top_lineage_cnt = topLineages[0]?.count ?? 0;
   metrics.avg_fitness = Number((fitTotal / Math.max(1, nodes.length)).toFixed(1)); metrics.top_lineages = topLineages;
 
-  return {
-    dirtyNodes: nodes.filter((n) => dirtyNodeIds.has(n.id) && !bornNodeIds.has(n.id)),
-    bornNodes, culledIds, dirtyEdges: edges.filter((e) => dirtyEdgeKeys.has(edgeKey(e))),
-    newEdges, remainingPulses: activePulses.slice(0, 48), metrics,
-  };
+  return { dirtyNodes: nodes.filter((n) => dirtyNodeIds.has(n.id) && !bornNodeIds.has(n.id)), bornNodes, culledIds, dirtyEdges: edges.filter((e) => dirtyEdgeKeys.has(edgeKey(e))), newEdges, remainingPulses: activePulses.slice(0, 48), metrics };
 }
