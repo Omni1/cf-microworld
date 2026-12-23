@@ -57,7 +57,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === '/' && req.method === 'GET') return new Response(renderDashboard(), { headers: { 'content-type': 'text/html; charset=utf-8' } });
-    if (url.pathname === '/health') return json({ ok: true, service: 'cf-microworld', version: '6.0-neural', ai_bound: Boolean(env.AI), tg_configured: Boolean(env.TG_BOT_TOKEN) });
+    if (url.pathname === '/health') return json({ ok: true, service: 'cf-microworld', version: '6.1-hotfix', ai_bound: Boolean(env.AI), tg_configured: Boolean(env.TG_BOT_TOKEN) });
     if (url.pathname === '/tg/webhook' && req.method === 'POST') return handleTgWebhook(req, env);
     if (!isAuthorized(req, env)) return json({ error: 'unauthorized' }, 401);
 
@@ -174,13 +174,11 @@ async function runCycle(env: Env, nowSec: number, force: boolean): Promise<Recor
     probed = pr.probed; scoutsReassigned = pr.reassigned; protectedIds = pr.protectedIds;
   }
 
-  // Adaptive micro-ticks keep CPU well under 10 ms Free limit even at 256+ nodes
   const baseTicks = Math.max(1, Math.min(16, Number(env.MICRO_TICKS ?? 8) || 8));
   const microTicks = nodes.length > 180 ? Math.min(baseTicks, 4) : nodes.length > 120 ? Math.min(baseTicks, 6) : baseTicks;
   const res = runTickBatch(nodes, edges, snap.pulses, state, microTicks, { minNodes: POP_MIN, maxNodes: popMax, canGrow, mustShrink, protectedIds });
   snap.pulses = res.remainingPulses;
 
-  // Keep edges bounded inside snapshot (<= 900 strongest edges)
   if (snap.edges.length > 900) {
     snap.edges.sort((a, b) => (b.kind === 2 ? 20 : 0) + b.trust - ((a.kind === 2 ? 20 : 0) + a.trust));
     snap.edges.length = 900;
@@ -192,10 +190,9 @@ async function runCycle(env: Env, nowSec: number, force: boolean): Promise<Recor
   const avgMono = nodes.reduce((s, n) => s + n.monotony, 0) / Math.max(1, nodes.length);
   const avgComp = nodes.reduce((s, n) => s + n.complexity, 0) / Math.max(1, nodes.length);
   const divAvg = res.metrics.diversity_sum / res.metrics.ticks_run;
-
-  // Snapshot mode: only 3 D1 row writes per Cron instead of 128-500!
   const d1WritesNew = d1UsedBefore + 3 + probed;
   state.last_run_ts = nowSec; state.d1_day = day; state.d1_writes = d1WritesNew;
+
   const chHist = JSON.stringify({
     ok: res.metrics.ch_ok, err: res.metrics.ch_err,
     evo: { rebirths: res.metrics.rebirths, crossovers: res.metrics.crossovers, speciations: res.metrics.speciations, born: res.metrics.born, culled: res.metrics.culled, pop: nodes.length, d1_used: d1WritesNew, max_gen: res.metrics.max_gen, unique_lineages: res.metrics.unique_lineages, top_lineage_id: res.metrics.top_lineage_id, top_lineage_cnt: res.metrics.top_lineage_cnt, avg_fitness: res.metrics.avg_fitness },
@@ -208,14 +205,24 @@ async function runCycle(env: Env, nowSec: number, force: boolean): Promise<Recor
     env.DB.prepare('INSERT INTO agg_metrics (bucket_ts, ticks_run, active_nodes, dormant_nodes, avg_energy, avg_monotony, avg_complex, diversity, pkt_total, pkt_ok, pkt_err, bypass_try, bypass_ok, drer_emitted, env_injects, ch_hist_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(bucket_ts) DO UPDATE SET ticks_run=excluded.ticks_run, active_nodes=excluded.active_nodes, dormant_nodes=excluded.dormant_nodes, avg_energy=excluded.avg_energy, avg_monotony=excluded.avg_monotony, avg_complex=excluded.avg_complex, diversity=excluded.diversity, pkt_total=excluded.pkt_total, pkt_ok=excluded.pkt_ok, pkt_err=excluded.pkt_err, bypass_try=excluded.bypass_try, bypass_ok=excluded.bypass_ok, drer_emitted=excluded.drer_emitted, env_injects=excluded.env_injects, ch_hist_json=excluded.ch_hist_json').bind(bucketTs, res.metrics.ticks_run, activeCount, nodes.length - activeCount, avgEnergy, avgMono, avgComp, divAvg, res.metrics.pkt_total, res.metrics.pkt_ok, res.metrics.pkt_err, res.metrics.bypass_try, res.metrics.bypass_ok, res.metrics.drer_emitted, res.metrics.env_injects, chHist),
   ]);
 
+  let snapDirty = false;
   const repInterval = Math.max(600, Number(env.REPORT_INTERVAL_SEC ?? 3600) || 3600);
   let reported = false;
-  if (nowSec - state.last_rep_ts >= repInterval) { await buildAndSendReport(env, nowSec); state.last_rep_ts = nowSec; reported = true; }
+  if (nowSec - state.last_rep_ts >= repInterval) {
+    await buildAndSendReport(env, nowSec);
+    state.last_rep_ts = nowSec;
+    reported = true;
+    snapDirty = true;
+  }
   let chronicler: Record<string, unknown> = { skipped: true, reason: 'disabled' };
   if (env.CHRONICLER_ENABLED === '1') {
-    try { chronicler = await maybeRunChronicler(env, state, nowSec, false, nodes); }
-    catch (err) { chronicler = { skipped: true, reason: 'exception', error: String(err).slice(0, 120) }; }
+    const prevChron = Number(state.last_chron_ts ?? 0);
+    try {
+      chronicler = await maybeRunChronicler(env, state, nowSec, false, nodes);
+      if (Number(state.last_chron_ts ?? 0) !== prevChron) snapDirty = true;
+    } catch (err) { chronicler = { skipped: true, reason: 'exception', error: String(err).slice(0, 120) }; }
   }
+  if (snapDirty) await saveWorldSnap(env.DB, snap, nowSec);
   return { ok: true, mode: 'world_snap', tick_seq: state.tick_seq, micro_ticks: microTicks, pop: nodes.length, born: res.metrics.born, culled: res.metrics.culled, pred_acc: res.metrics.pred_acc, lies_ok: res.metrics.lies_ok, lies_caught: res.metrics.lies_caught, roles: res.metrics.roles, d1_writes_today: d1WritesNew, probed, scouts_reassigned: scoutsReassigned, active_nodes: activeCount, diversity: Number(divAvg.toFixed(3)), max_gen: res.metrics.max_gen, unique_lineages: res.metrics.unique_lineages, reported, chronicler };
 }
 
